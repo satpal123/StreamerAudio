@@ -89,6 +89,10 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
 
     private val coroutineScope = CoroutineScope(Dispatchers.Main + Job())
     private var sleepTimerJob: Job? = null
+    private val savedFolders = listOf(
+        createBrowsableItem(FAVORITES, "Favorites", "Saved channels"),
+        createBrowsableItem(RECENTS, "Recently played", "Your listening history")
+    )
 
     // Cache browse metadata by mediaId so Now Playing shows correct values.
     private data class CachedPlayable(
@@ -544,6 +548,17 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
 
     // -------------------- Children (Browse) --------------------
 
+    override fun onGetItem(
+        session: MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        mediaId: String
+    ): ListenableFuture<LibraryResult<MediaItem>> {
+        val folder = savedFolders.firstOrNull { it.mediaId == mediaId }
+            ?: return super.onGetItem(session, browser, mediaId)
+        // Media3 validates the browsable item before registering a subscription.
+        return Futures.immediateFuture(LibraryResult.ofItem(folder, null))
+    }
+
     @OptIn(UnstableApi::class)
     override fun onGetChildren(
         session: MediaLibrarySession,
@@ -581,9 +596,7 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
 
             // Root menu
             if (parentId == ROOT || parentId == ROOT_AUTH || parentId == ROOT_GUEST) {
-                val nodes = mutableListOf<MediaItem>()
-                nodes.add(createBrowsableItem(FAVORITES, "Favorites", "Saved channels"))
-                nodes.add(createBrowsableItem(RECENTS, "Recently played", "Your listening history"))
+                val nodes = savedFolders.toMutableList()
                 if (bearer != null && !loggedinUserId.isNullOrBlank()) {
                     nodes.add(createBrowsableItem(FOLLOWED, "Following", "Live channels you follow"))
                 }

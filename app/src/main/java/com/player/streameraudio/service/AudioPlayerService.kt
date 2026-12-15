@@ -31,8 +31,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -47,6 +49,7 @@ open class AudioPlayerService : MediaLibraryService() {
     const val BUFFER_FOR_PLAYBACK_MS = 3_000
     const val BUFFER_AFTER_REBUFFER_MS = 12_000
     const val VOLUME_LEVELING_GAIN_MB = 600
+    const val CAR_SAVED_STATUS_REFRESH_MS = 60_000L
     const val TAG = "AudioPlayerService"
   }
 
@@ -166,6 +169,24 @@ open class AudioPlayerService : MediaLibraryService() {
           }
         }
     }
+    serviceScope.launch {
+      playbackSettingsRepository.settings
+        .map { it.recentStreams }
+        .distinctUntilChanged()
+        .collect { recents ->
+          mediaLibrarySession?.notifyChildrenChanged(CustomMediaLibrarySessionCallback.RECENTS, recents.size, null)
+        }
+    }
+    serviceScope.launch {
+      // Android Auto can reuse a subscribed folder when switching tabs.
+      while (isActive) {
+        delay(CAR_SAVED_STATUS_REFRESH_MS)
+        val session = mediaLibrarySession ?: continue
+        val settings = playbackSettingsRepository.settings.value
+        refreshCarSavedFolder(session, CustomMediaLibrarySessionCallback.FAVORITES, settings.favoriteStreams.size)
+        refreshCarSavedFolder(session, CustomMediaLibrarySessionCallback.RECENTS, settings.recentStreams.size)
+      }
+    }
 
     val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
     val controllerFuture = MediaController.Builder(this, token).buildAsync()
@@ -174,6 +195,16 @@ open class AudioPlayerService : MediaLibraryService() {
 
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
     mediaLibrarySession
+
+  @OptIn(UnstableApi::class)
+  private fun refreshCarSavedFolder(session: MediaLibrarySession, parentId: String, count: Int) {
+    if (count == 0) return
+    for (browser in session.getSubscribedControllers(parentId)) {
+      if (session.isAutoCompanionController(browser)) {
+        session.notifyChildrenChanged(browser, parentId, count, null)
+      }
+    }
+  }
 
   private fun updateVolumeLeveling() {
     releaseVolumeLeveling()

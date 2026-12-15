@@ -125,6 +125,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.navigation.NavHostController
@@ -170,6 +171,7 @@ fun StreamerAudioApp(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "browse"
+    var showingFavorites by rememberSaveable { mutableStateOf(true) }
     val selectedDestination = if (route == "category" || route == "search") "browse" else route
     val showMainNavigation = route == "category" || route == "search" || route in destinations.map { it.route }
     val wide = LocalConfiguration.current.screenWidthDp >= 600
@@ -187,14 +189,19 @@ fun StreamerAudioApp(
         when (route) {
             "browse" -> viewModel.loadSection(CustomMediaLibrarySessionCallback.TOP_GAMES, "Browse")
             "live" -> viewModel.loadSection(CustomMediaLibrarySessionCallback.TOP_STREAMS, "Live")
-            "library" -> if (state.currentParentId == CustomMediaLibrarySessionCallback.RECENTS) {
-                viewModel.loadSection(CustomMediaLibrarySessionCallback.RECENTS, "Recently played")
-            } else {
-                viewModel.loadSection(CustomMediaLibrarySessionCallback.FAVORITES, "Favorites")
-            }
             "following" -> if (state.authenticated) {
                 viewModel.loadSection(CustomMediaLibrarySessionCallback.FOLLOWED, "Following")
             }
+        }
+    }
+    if (route == "library") {
+        LifecycleResumeEffect(showingFavorites) {
+            if (showingFavorites) {
+                viewModel.loadSection(CustomMediaLibrarySessionCallback.FAVORITES, "Favorites")
+            } else {
+                viewModel.loadSection(CustomMediaLibrarySessionCallback.RECENTS, "Recently played")
+            }
+            onPauseOrDispose {}
         }
     }
     if (state.settings.legacyProxyNoticePending) {
@@ -402,7 +409,17 @@ fun StreamerAudioApp(
                     else LoginPrompt(onLogin)
                 }
                 composable("library") {
-                    LibraryScreen(state, viewModel, favoriteKeys, playAndOpen)
+                    LibraryScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        favoriteKeys = favoriteKeys,
+                        showingFavorites = showingFavorites,
+                        onSelectFavorites = { selected ->
+                            if (selected == showingFavorites) viewModel.reloadCurrentSection()
+                            else showingFavorites = selected
+                        },
+                        onItem = playAndOpen
+                    )
                 }
                 composable("player") { PlayerScreen(state, viewModel) }
                 composable("profile") {
@@ -641,9 +658,10 @@ private fun LibraryScreen(
     state: MainUiState,
     viewModel: MainViewModel,
     favoriteKeys: Set<String>,
+    showingFavorites: Boolean,
+    onSelectFavorites: (Boolean) -> Unit,
     onItem: (MediaItem) -> Unit
 ) {
-    val showingFavorites = state.currentParentId != CustomMediaLibrarySessionCallback.RECENTS
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -652,17 +670,13 @@ private fun LibraryScreen(
         ) {
             FilterChip(
                 selected = showingFavorites,
-                onClick = {
-                    viewModel.loadSection(CustomMediaLibrarySessionCallback.FAVORITES, "Favorites")
-                },
+                onClick = { onSelectFavorites(true) },
                 label = { Text("Favorites") },
                 leadingIcon = { Icon(Icons.Default.Favorite, null, Modifier.size(18.dp)) }
             )
             FilterChip(
                 selected = !showingFavorites,
-                onClick = {
-                    viewModel.loadSection(CustomMediaLibrarySessionCallback.RECENTS, "Recently played")
-                },
+                onClick = { onSelectFavorites(false) },
                 label = { Text("Recent") },
                 leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(18.dp)) }
             )
