@@ -14,6 +14,7 @@ import com.player.streameraudio.data.api.TwitchApiService
 import com.player.streameraudio.data.api.TwitchOauthApiService
 import com.player.streameraudio.data.repository.BackendRepositoryImpl
 import com.player.streameraudio.data.repository.PlaybackSettingsRepositoryImpl
+import com.player.streameraudio.data.repository.SavedChannelStatusRepository
 import com.player.streameraudio.data.settings.UserSettings
 import com.player.streameraudio.data.settings.UserSettingsSerializer
 import com.player.streameraudio.data.repository.TwitchRepositoryImpl
@@ -155,7 +156,9 @@ object NetworkModule {
         tokenStore: TokenStore,
         playbackSettingsRepository: PlaybackSettingsRepository,
         streamResolver: StreamResolver,
-        networkMonitor: NetworkMonitor
+        networkMonitor: NetworkMonitor,
+        savedChannelStatusRepository: SavedChannelStatusRepository,
+        @ApplicationContext context: Context
     ): CustomMediaLibrarySessionCallback = CustomMediaLibrarySessionCallback(
         twitchUserUseCase,
         twitchStreamsUseCase,
@@ -171,6 +174,8 @@ object NetworkModule {
         tokenStore,
         playbackSettingsRepository,
         streamResolver,
-        networkMonitor
+        networkMonitor,
+        savedChannelStatusRepository,
+        context
     )
 }

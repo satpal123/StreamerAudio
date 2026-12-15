@@ -4,6 +4,7 @@ import com.player.streameraudio.data.datasource.dto.BackendCategoriesResponse
 import com.player.streameraudio.data.datasource.dto.BackendChannelsResponse
 import com.player.streameraudio.data.datasource.dto.BackendProfileImageResponse
 import com.player.streameraudio.data.datasource.dto.BackendTopChannelsResponse
+import com.player.streameraudio.data.datasource.dto.BackendLiveChannelsResponse
 import retrofit2.http.GET
 import retrofit2.http.Query
 
@@ -40,4 +41,10 @@ interface BackendApiService {
         @Query("cursor") cursor: String?,
         @Query("first") first: Int
     ): BackendTopChannelsResponse
+
+    @GET("live-channels")
+    suspend fun getLiveChannels(
+        @Query("user_login") logins: List<String>,
+        @Query("user_id") broadcasterIds: List<String>
+    ): BackendLiveChannelsResponse
 }

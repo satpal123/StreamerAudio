@@ -1,29 +1,7 @@
 // Netlify function for guest discovery. Credentials stay in the function environment.
+const { fetchTwitchStreams } = require("./_lib/twitch-streams");
 const headers = { "Content-Type": "application/json" };
 const json = (statusCode, body) => ({ statusCode, headers, body: JSON.stringify(body) });
-
-let cachedToken;
-let tokenExpiry = 0;
-
-async function getAppToken(clientId, clientSecret) {
-  if (cachedToken && Date.now() < tokenExpiry - 30_000) return cachedToken;
-
-  const response = await fetch("https://id.twitch.tv/oauth2/token", {
-    method: "POST",
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      grant_type: "client_credentials",
-    }),
-  });
-  if (!response.ok) throw new Error("Twitch app authentication failed");
-  const token = await response.json();
-  if (!token.access_token) throw new Error("Twitch returned no app access token");
-
-  cachedToken = token.access_token;
-  tokenExpiry = Date.now() + Number(token.expires_in) * 1000;
-  return cachedToken;
-}
 
 exports.handler = async (event) => {
   if (event.httpMethod !== "GET") return json(405, { error: "Use GET" });
@@ -39,25 +17,13 @@ exports.handler = async (event) => {
     return json(400, { error: "first must be between 1 and 100" });
   }
 
-  const clientId = process.env.TWITCH_CLIENT_ID;
-  const clientSecret = process.env.TWITCH_CLIENT_SECRET;
-  if (!clientId || !clientSecret) return json(503, { error: "Guest discovery is unavailable" });
-
-  const url = new URL("https://api.twitch.tv/helix/streams");
-  url.searchParams.set("language", language);
-  url.searchParams.set("first", String(count));
-  if (gameId) url.searchParams.set("game_id", gameId);
-  if (cursor) url.searchParams.set("after", cursor);
+  const params = new URLSearchParams({ language, first: String(count) });
+  if (gameId) params.set("game_id", gameId);
+  if (cursor) params.set("after", cursor);
 
   try {
-    const fetchStreams = async () => fetch(url, {
-      headers: { "Client-Id": clientId, Authorization: `Bearer ${await getAppToken(clientId, clientSecret)}` },
-    });
-    let response = await fetchStreams();
-    if (response.status === 401) {
-      cachedToken = undefined;
-      response = await fetchStreams();
-    }
+    const response = await fetchTwitchStreams(params);
+    if (response.status === 503) return json(503, { error: "Guest discovery is unavailable" });
     if (!response.ok) {
       const status = [400, 429].includes(response.status) ? response.status : 502;
       return json(status, { error: "Twitch could not load streams for this language" });

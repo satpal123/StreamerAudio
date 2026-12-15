@@ -1,5 +1,6 @@
 package com.player.streameraudio.service
 
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -26,6 +27,8 @@ import com.google.common.util.concurrent.SettableFuture
 import com.player.streameraudio.data.auth.TokenStore
 import com.player.streameraudio.data.network.NetworkMonitor
 import com.player.streameraudio.data.playback.StreamResolver
+import com.player.streameraudio.data.repository.SavedChannelStatus
+import com.player.streameraudio.data.repository.SavedChannelStatusRepository
 import com.player.streameraudio.data.settings.LastPlayedStream
 import com.player.streameraudio.data.settings.SavedStream
 import com.player.streameraudio.data.util.Constants
@@ -59,6 +62,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import dagger.hilt.android.qualifiers.ApplicationContext
 import android.util.Log as AndroidLog
 
 
@@ -78,7 +82,9 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
     private val tokenStore: TokenStore,
     private val playbackSettingsRepository: PlaybackSettingsRepository,
     private val streamResolver: StreamResolver,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val savedChannelStatusRepository: SavedChannelStatusRepository,
+    @ApplicationContext private val context: Context
 ) : MediaLibrarySession.Callback {
 
     private val coroutineScope = CoroutineScope(Dispatchers.Main + Job())
@@ -596,7 +602,11 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                     playbackSettingsRepository.settings.value.recentStreams
                 }
                 val fromIndex = (page.coerceAtLeast(0) * hardCap).coerceAtMost(saved.size)
-                val items = saved.drop(fromIndex).take(hardCap).map(::createSavedStreamItem)
+                val savedPage = saved.drop(fromIndex).take(hardCap)
+                val statuses = savedChannelStatusRepository.load(savedPage)
+                val items = savedPage.map { stream ->
+                    createSavedStreamItem(stream, statuses[stream.stableKey] ?: SavedChannelStatus.UNAVAILABLE)
+                }
                 future.set(LibraryResult.ofItemList(items.toImmutable(), params))
                 return@future
             }
@@ -1338,8 +1348,8 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
             subtitle = "Reconnect to the internet, then select to retry"
         )
 
-    private fun createSavedStreamItem(stream: SavedStream): MediaItem =
-        createPlayableStreamItem(
+    private fun createSavedStreamItem(stream: SavedStream, status: SavedChannelStatus): MediaItem {
+        val item = createPlayableStreamItem(
             mediaId = stream.mediaId,
             title = stream.title,
             artist = stream.artist,
@@ -1347,6 +1357,18 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
             gameName = stream.gameName,
             userLogin = stream.userLogin
         )
+        val metadata = item.mediaMetadata
+        val extras = Bundle(metadata.extras ?: Bundle.EMPTY).apply {
+            putString(SavedChannelStatus.EXTRA_KEY, status.name)
+        }
+        return item.buildUpon().setMediaMetadata(
+            metadata.buildUpon()
+                .setDisplayTitle(stream.title)
+                .setSubtitle("${stream.artist} · ${context.getString(status.label)}")
+                .setExtras(extras)
+                .build()
+        ).build()
+    }
 
     private fun createLiveMediaItem(
         mediaId: String,

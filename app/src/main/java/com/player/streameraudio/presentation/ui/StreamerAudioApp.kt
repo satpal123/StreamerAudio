@@ -135,6 +135,7 @@ import androidx.navigation.compose.rememberNavController
 import coil3.compose.AsyncImage
 import com.player.streameraudio.BuildConfig
 import com.player.streameraudio.R
+import com.player.streameraudio.data.repository.SavedChannelStatus
 import com.player.streameraudio.data.settings.PlaybackMode
 import com.player.streameraudio.data.settings.ProxyEndpoint
 import com.player.streameraudio.presentation.update.AppUpdateUiState
@@ -288,6 +289,11 @@ fun StreamerAudioApp(
                         }
                     },
                     actions = {
+                        if (route == "library") {
+                            IconButton(onClick = viewModel::reloadCurrentSection, enabled = !state.loading) {
+                                Icon(Icons.Default.Refresh, stringResource(R.string.refresh_stream_status))
+                            }
+                        }
                         if (route in destinations.map { it.route } || route == "category") {
                             IconButton(onClick = { navController.navigate("search") }) { Icon(Icons.Default.Search, "Search") }
                         }
@@ -1031,6 +1037,12 @@ private fun StreamCard(
     val extras = item.mediaMetadata.extras
     val viewers = extras?.getString("viewerCount")
     val game = extras?.getString("gameName")
+    val status = when (extras?.getString(SavedChannelStatus.EXTRA_KEY)) {
+        SavedChannelStatus.OFFLINE.name -> SavedChannelStatus.OFFLINE
+        SavedChannelStatus.UNAVAILABLE.name -> SavedChannelStatus.UNAVAILABLE
+        else -> SavedChannelStatus.LIVE
+    }
+    val isLive = status == SavedChannelStatus.LIVE
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -1052,10 +1064,16 @@ private fun StreamCard(
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.error,
+                    color = if (isLive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                 ) {
-                    Text("LIVE", Modifier.padding(horizontal = 6.dp, vertical = 2.dp), color = MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        stringResource(status.label),
+                        Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = if (isLive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
             Column(Modifier.padding(start = 14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

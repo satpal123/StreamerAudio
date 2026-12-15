@@ -4,6 +4,7 @@ All notable user-facing changes to Streamer Audio are documented here.
 
 ## 2.2.0 preview - 2026-12-15
 
+- Favorites and Recently played now show current channel status on the phone and in Android Auto.
 - Added a guest language filter with 28 choices for Live and category stream lists.
 - Added a distinct Save channel action in Android Auto and fixed saving and removing Favorites from Now Playing.
 
