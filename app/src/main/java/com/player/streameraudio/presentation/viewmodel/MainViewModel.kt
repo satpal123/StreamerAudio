@@ -23,6 +23,7 @@ import com.player.streameraudio.presentation.playback.PlaybackConnection
 import com.player.streameraudio.presentation.playback.PlaybackSnapshot
 import com.player.streameraudio.service.CustomMediaLibrarySessionCallback
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,6 +71,7 @@ class MainViewModel @Inject constructor(
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(MainUiState(oauthState = savedStateHandle[OAUTH_STATE_KEY]))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+    private var catalogRequest = 0L
 
     init {
         viewModelScope.launch {
@@ -82,23 +84,37 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { playbackConnection.snapshot.collectLatest { value -> _uiState.update { it.copy(playback = value) } } }
         viewModelScope.launch {
             settingsRepository.settings.collectLatest { value ->
+                val previous = _uiState.value
                 _uiState.update {
                     it.copy(
                         settings = value,
                         selectedSleepTimerMinutes = if (value.sleepTimerDeadlineEpochMs == null) null else it.selectedSleepTimerMinutes
                     )
                 }
+                if (!previous.authenticated &&
+                    previous.settings.guestStreamLanguage != value.guestStreamLanguage &&
+                    previous.currentParentId?.let(CustomMediaLibrarySessionCallback::supportsGuestLanguage) == true
+                ) {
+                    reloadCurrentSection()
+                }
+                if (previous.currentParentId == CustomMediaLibrarySessionCallback.FAVORITES &&
+                    previous.settings.favoriteStreams != value.favoriteStreams
+                ) {
+                    reloadCurrentSection()
+                }
             }
         }
     }
 
     fun loadSection(parentId: String, title: String) {
+        val request = ++catalogRequest
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     loading = true,
                     loadingMore = false,
                     title = title,
+                    items = emptyList(),
                     errorMessage = null,
                     currentParentId = parentId,
                     currentPage = 0,
@@ -112,6 +128,7 @@ class MainViewModel @Inject constructor(
             }
             runCatching { playbackConnection.children(parentId) }
                 .onSuccess { items ->
+                    if (request != catalogRequest) return@onSuccess
                     val uniqueItems = items.distinctBy { it.mediaId }
                     _uiState.update {
                         it.copy(
@@ -121,7 +138,11 @@ class MainViewModel @Inject constructor(
                         )
                     }
                 }
-                .onFailure { error -> _uiState.update { it.copy(loading = false, errorMessage = error.localizedMessage ?: "Unable to load streams") } }
+                .onFailure { error ->
+                    if (request == catalogRequest) {
+                        _uiState.update { it.copy(loading = false, errorMessage = error.localizedMessage ?: "Unable to load streams") }
+                    }
+                }
         }
     }
 
@@ -130,10 +151,12 @@ class MainViewModel @Inject constructor(
         val parentId = current.currentParentId ?: return
         if (current.loading || current.loadingMore || !current.canLoadMore) return
         val nextPage = current.currentPage + 1
+        val request = catalogRequest
         viewModelScope.launch {
             _uiState.update { it.copy(loadingMore = true, errorMessage = null) }
             runCatching { playbackConnection.children(parentId, nextPage, PAGE_SIZE) }
                 .onSuccess { newItems ->
+                    if (request != catalogRequest) return@onSuccess
                     _uiState.update { state ->
                         state.copy(
                             items = (state.items + newItems).distinctBy { it.mediaId },
@@ -144,6 +167,7 @@ class MainViewModel @Inject constructor(
                     }
                 }
                 .onFailure { error ->
+                    if (request != catalogRequest) return@onFailure
                     _uiState.update {
                         it.copy(
                             loadingMore = false,
@@ -160,6 +184,7 @@ class MainViewModel @Inject constructor(
             _uiState.update { it.copy(errorMessage = "Enter at least two characters") }
             return
         }
+        val request = ++catalogRequest
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -175,11 +200,13 @@ class MainViewModel @Inject constructor(
             }
             runCatching { playbackConnection.search(normalized) }
                 .onSuccess { items ->
+                    if (request != catalogRequest) return@onSuccess
                     _uiState.update {
                         it.copy(loading = false, items = items.distinctBy { item -> item.mediaId })
                     }
                 }
                 .onFailure { error ->
+                    if (request != catalogRequest) return@onFailure
                     _uiState.update {
                         it.copy(loading = false, errorMessage = error.localizedMessage ?: "Search failed")
                     }
@@ -193,13 +220,21 @@ class MainViewModel @Inject constructor(
     }
 
     fun play(item: MediaItem) = playbackConnection.play(item)
+
+    fun setGuestStreamLanguage(language: String?) {
+        viewModelScope.launch {
+            runCatching { settingsRepository.setGuestStreamLanguage(language) }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    _uiState.update { it.copy(errorMessage = "Couldn't save the stream language.") }
+                }
+        }
+    }
+
     fun toggleFavorite(item: MediaItem) {
         val stream = item.toSavedStream()
         viewModelScope.launch {
             settingsRepository.toggleFavorite(stream)
-            if (_uiState.value.currentParentId == CustomMediaLibrarySessionCallback.FAVORITES) {
-                loadSection(CustomMediaLibrarySessionCallback.FAVORITES, "Favorites")
-            }
         }
     }
 

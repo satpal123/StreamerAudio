@@ -12,6 +12,9 @@ import javax.inject.Inject
 class GetBackendTopStreamsUseCase @Inject constructor(
     private val repository: BackendRepository
 ) {
+    suspend fun byLanguage(language: String, gameId: String?, cursor: String?, count: Int) =
+        repository.getStreamsByLanguage(language, gameId, cursor, count)
+
     operator fun invoke(
         cursor: String? = null
     ): Flow<ResponseState<Pair<List<BackendChannelDTO>, String?>>> = flow {

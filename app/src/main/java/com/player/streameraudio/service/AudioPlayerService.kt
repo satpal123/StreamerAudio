@@ -155,6 +155,18 @@ open class AudioPlayerService : MediaLibraryService() {
       )
       .build()
 
+    serviceScope.launch {
+      playbackSettingsRepository.settings
+        .map { it.favoriteStreams }
+        .distinctUntilChanged()
+        .collect { favorites ->
+          mediaLibrarySession?.let { session ->
+            customMediaLibrarySessionCallback.refreshMediaButtons(session)
+            session.notifyChildrenChanged(CustomMediaLibrarySessionCallback.FAVORITES, favorites.size, null)
+          }
+        }
+    }
+
     val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
     val controllerFuture = MediaController.Builder(this, token).buildAsync()
     controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())

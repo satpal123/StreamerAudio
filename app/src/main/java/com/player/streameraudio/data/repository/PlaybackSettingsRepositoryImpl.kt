@@ -147,6 +147,10 @@ class PlaybackSettingsRepositoryImpl @Inject constructor(
         dataStore.updateData { it.copy(volumeLevelingEnabled = enabled) }
     }
 
+    override suspend fun setGuestStreamLanguage(language: String?) {
+        dataStore.updateData { it.copy(guestStreamLanguage = language) }
+    }
+
     private fun normalized(name: String, baseUrl: String): Result<String> =
         when (val validation = ProxyEndpointValidator.validate(name, baseUrl)) {
             is ProxyValidationResult.Valid -> Result.success(validation.normalizedUrl)

@@ -24,4 +24,5 @@ interface PlaybackSettingsRepository {
     suspend fun toggleFavorite(stream: SavedStream): Boolean
     suspend fun clearRecentStreams()
     suspend fun setVolumeLevelingEnabled(enabled: Boolean)
+    suspend fun setGuestStreamLanguage(language: String?)
 }

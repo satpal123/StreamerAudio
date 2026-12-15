@@ -24,6 +24,10 @@ class BackendRepositoryImpl @Inject constructor(
         return backendApiService.getTopStreams(first = 50, cursor = cursor)
     }
 
+    override suspend fun getStreamsByLanguage(
+        language: String, gameId: String?, cursor: String?, first: Int
+    ): BackendTopChannelsResponse = backendApiService.getStreamsByLanguage(language, gameId, cursor, first)
+
     override suspend fun getProfileImage(login: String): BackendProfileImageResponse {
         return backendApiService.getProfileImage(login = login)
     }

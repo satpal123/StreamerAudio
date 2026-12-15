@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Delete
@@ -66,6 +68,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FilledIconButton
@@ -110,7 +114,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -128,6 +134,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import coil3.compose.AsyncImage
 import com.player.streameraudio.BuildConfig
+import com.player.streameraudio.R
 import com.player.streameraudio.data.settings.PlaybackMode
 import com.player.streameraudio.data.settings.ProxyEndpoint
 import com.player.streameraudio.presentation.update.AppUpdateUiState
@@ -136,6 +143,7 @@ import com.player.streameraudio.presentation.viewmodel.MainUiState
 import com.player.streameraudio.presentation.viewmodel.MainViewModel
 import com.player.streameraudio.service.CustomMediaLibrarySessionCallback
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.abs
 
 private data class Destination(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
@@ -376,9 +384,13 @@ fun StreamerAudioApp(
                     }
                 }
                 composable("live") {
-                    ContentScreen(state, onRetry = { viewModel.loadSection(CustomMediaLibrarySessionCallback.TOP_STREAMS, "Live") }, onLoadMore = viewModel::loadNextPage, favoriteKeys = favoriteKeys, onToggleFavorite = viewModel::toggleFavorite, onItem = playAndOpen)
+                    LiveStreamsScreen(state, viewModel, favoriteKeys, playAndOpen) {
+                        viewModel.loadSection(CustomMediaLibrarySessionCallback.TOP_STREAMS, "Live")
+                    }
                 }
-                composable("category") { ContentScreen(state, onRetry = viewModel::reloadCurrentSection, onLoadMore = viewModel::loadNextPage, favoriteKeys = favoriteKeys, onToggleFavorite = viewModel::toggleFavorite, onItem = playAndOpen) }
+                composable("category") {
+                    LiveStreamsScreen(state, viewModel, favoriteKeys, playAndOpen, viewModel::reloadCurrentSection)
+                }
                 composable("search") {
                     if (state.authenticated) SearchScreen(state, viewModel, favoriteKeys, playAndOpen)
                     else LoginPrompt(onLogin)
@@ -766,6 +778,72 @@ private fun ProfileScreen(state: MainUiState, onLogout: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun LiveStreamsScreen(
+    state: MainUiState,
+    viewModel: MainViewModel,
+    favoriteKeys: Set<String>,
+    onItem: (MediaItem) -> Unit,
+    onRetry: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        if (!state.authenticated) {
+            GuestLanguageMenu(state.settings.guestStreamLanguage, viewModel::setGuestStreamLanguage)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            ContentScreen(
+                state,
+                onRetry = onRetry,
+                onLoadMore = viewModel::loadNextPage,
+                favoriteKeys = favoriteKeys,
+                onToggleFavorite = viewModel::toggleFavorite,
+                emptyMessage = if (!state.authenticated && state.settings.guestStreamLanguage != null) {
+                    stringResource(R.string.no_live_streams_in_language)
+                } else null,
+                onItem = onItem
+            )
+        }
+    }
+}
+
+private val guestStreamLanguages = listOf(
+    "ar", "bg", "cs", "da", "de", "el", "en", "es", "fi", "fr", "hu", "id", "it",
+    "ja", "ko", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr",
+    "uk", "vi", "zh"
+)
+
+@Composable
+private fun GuestLanguageMenu(selected: String?, onSelect: (String?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val locale = LocalLocale.current.platformLocale
+    val allLanguages = stringResource(R.string.all_stream_languages)
+    val labels = remember(locale) {
+        guestStreamLanguages.associateWith { Locale.forLanguageTag(it).getDisplayLanguage(locale) }
+    }
+    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        OutlinedButton(onClick = { expanded = true }) {
+            Text(stringResource(R.string.stream_language_filter, labels[selected] ?: allLanguages))
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 360.dp)
+        ) {
+            DropdownMenuItem(text = { Text(allLanguages) }, onClick = {
+                expanded = false
+                onSelect(null)
+            })
+            labels.entries.sortedBy { it.value }.forEach { (code, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    expanded = false
+                    onSelect(code)
+                })
+            }
+        }
     }
 }
 

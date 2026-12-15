@@ -2,11 +2,13 @@ package com.player.streameraudio.presentation.playback
 
 import android.content.ComponentName
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaBrowser
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
@@ -66,6 +68,7 @@ class PlaybackConnection @Inject constructor(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    @OptIn(UnstableApi::class)
     suspend fun children(parentId: String, page: Int = 0, pageSize: Int = 50): List<MediaItem> {
         var active = browser
         if (active == null) {
@@ -80,7 +83,7 @@ class PlaybackConnection @Inject constructor(
         val result = (active ?: error("Playback service is unavailable"))
             .getChildren(parentId, page, pageSize, null).await()
         check(result.resultCode == androidx.media3.session.SessionResult.RESULT_SUCCESS) {
-            "Unable to load media library (code ${result.resultCode})"
+            result.sessionError?.message ?: "Unable to load media library (code ${result.resultCode})"
         }
         return result.value.orEmpty()
     }

@@ -42,6 +42,7 @@ import com.player.streameraudio.domain.usecase.GetTwitchStreamsDetailsUseCase
 import com.player.streameraudio.domain.usecase.GetTwitchStreamsUseCase
 import com.player.streameraudio.domain.usecase.GetTwitchUserUseCase
 import com.player.streameraudio.domain.usecase.SearchTwitchChannelsUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,7 +119,7 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
     }
 
     fun commandButtonsForMediaItems(): List<CommandButton> =
-        listOf(favoriteButton(isFavorite = false, "Add or remove favorite"))
+        listOf(favoriteButton(isFavorite = false, "Save or remove channel"))
 
     fun refreshMediaButtons(session: MediaSession) {
         coroutineScope.launch {
@@ -362,23 +363,26 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         session: MediaSession,
         args: Bundle
     ): ListenableFuture<SessionResult> {
-        val resultFuture = SettableFuture.create<SessionResult>()
-        coroutineScope.launch(Dispatchers.IO) {
-            val requestedId = args.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)
-            val savedStream = requestedId?.let(::savedStreamFromCache)
-                ?: session.player.currentMediaItem?.let(::savedStreamFromMediaItem)
-            if (savedStream == null) {
-                resultFuture.set(SessionResult(SessionError.ERROR_BAD_VALUE))
-                return@launch
-            }
+        // Session callbacks run on the player's application looper. Capture the tapped item here.
+        val requestedId = args.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)
+        val savedStream = if (requestedId == null) {
+            session.player.currentMediaItem?.let(::savedStreamFromMediaItem)
+        } else {
+            savedStreamFromCache(requestedId)
+        } ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
 
-            playbackSettingsRepository.toggleFavorite(savedStream)
-            val favoriteCount = playbackSettingsRepository.settings.value.favoriteStreams.size
-            withContext(Dispatchers.Main) {
-                updateMediaButtons(session)
-                (session as? MediaLibrarySession)?.notifyChildrenChanged(FAVORITES, favoriteCount, null)
+        val resultFuture = SettableFuture.create<SessionResult>()
+        coroutineScope.launch {
+            try {
+                playbackSettingsRepository.toggleFavorite(savedStream)
+                resultFuture.set(SessionResult(SessionResult.RESULT_SUCCESS))
+            } catch (error: CancellationException) {
+                resultFuture.cancel(false)
+                throw error
+            } catch (error: Exception) {
+                AndroidLog.w("MediaSession", "Could not update favorites", error)
+                resultFuture.set(SessionResult(SessionError.ERROR_IO))
             }
-            resultFuture.set(SessionResult(SessionResult.RESULT_SUCCESS))
         }
         return resultFuture
     }
@@ -399,6 +403,9 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         private const val GAME_PREFIX = "game:"
         private const val SEARCH_PREFIX = "search:"
         private const val OFFLINE_RETRY_PREFIX = "offline-retry:"
+
+        fun supportsGuestLanguage(parentId: String): Boolean =
+            parentId == TOP_STREAMS || parentId.startsWith(GAME_PREFIX)
 
         private const val EXTRA_STARTED_AT_MS = "startedAtMs"
 
@@ -515,7 +522,8 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                                 mediaId = c.id,
                                 title = c.title.orEmpty().ifBlank { "Live" },
                                 artist = c.displayName,
-                                artwork = art
+                                artwork = art,
+                                userLogin = c.broadcasterLogin
                             )
                         )
                     }
@@ -603,8 +611,15 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                 return@future
             }
 
-            // Get cursor for this page (null for page 0, cached cursor for subsequent pages)
-            val cursor = getCursorForPage(parentId, page)
+            val language = playbackSettingsRepository.settings.value.guestStreamLanguage
+                ?.takeIf { bearer == null && supportsGuestLanguage(parentId) }
+            val cursorKey = if (language == null) parentId else "$parentId:language=$language:size=$hardCap"
+            // A cursor is only valid for the query that produced it.
+            val cursor = getCursorForPage(cursorKey, page)
+            if (language != null && page > 0 && cursor == null) {
+                future.set(LibraryResult.ofItemList(emptyList(), params))
+                return@future
+            }
 
             AndroidLog.d("MediaSession", "Loading page $page with cursor: ${cursor?.take(10)}, requested pageSize=$pageSize, normalized hardCap=$hardCap")
 
@@ -615,22 +630,35 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
             var fetchCount = 0
 
             // Fetch until we have enough items or no more available
-            while (allItems.size < hardCap) {
+            while (allItems.size < hardCap && (language == null || fetchCount < 5)) {
                 fetchCount++
                 AndroidLog.d("MediaSession", "Fetch #$fetchCount: current size=${allItems.size}, need ${hardCap - allItems.size} more")
 
-                val (items, nextCursor) = loadSinglePage(
-                    parentId = parentId,
-                    bearer = bearer,
-                    loggedinUserId = loggedinUserId,
-                    cursor = currentCursor,
-                    maxItems = hardCap - allItems.size
-                )
+                val (items, nextCursor) = if (language == null) {
+                    loadSinglePage(parentId, bearer, loggedinUserId, currentCursor, hardCap - allItems.size)
+                } else {
+                    try {
+                        loadGuestLanguagePage(parentId, language, currentCursor, hardCap - allItems.size)
+                    } catch (error: CancellationException) {
+                        future.cancel(false)
+                        throw error
+                    } catch (error: Exception) {
+                        if (!networkMonitor.isOnline()) {
+                            future.set(LibraryResult.ofItemList(listOf(createOfflineRetryItem(parentId)), params))
+                        } else {
+                            future.set(LibraryResult.ofError(SessionError(
+                                SessionError.ERROR_IO, "Couldn't load streams for this language."
+                            )))
+                        }
+                        return@future
+                    }
+                }
 
                 AndroidLog.d("MediaSession", "Fetch #$fetchCount: got ${items.size} items, nextCursor=${nextCursor?.take(10)}")
 
-                if (items.isEmpty()) {
+                if (items.isEmpty() && (language == null || nextCursor.isNullOrBlank())) {
                     AndroidLog.d("MediaSession", "Fetch #$fetchCount: No items returned, stopping")
+                    finalCursor = null
                     break
                 }
 
@@ -639,9 +667,9 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                             allItems.add(item)
                         }
                     }
-                finalCursor = nextCursor
+                finalCursor = nextCursor?.takeUnless { language != null && it == currentCursor }
 
-                if (nextCursor.isNullOrBlank()) {
+                if (finalCursor.isNullOrBlank()) {
                     AndroidLog.d("MediaSession", "Fetch #$fetchCount: No more cursor, stopping (reached end of content)")
                     break
                 }
@@ -654,12 +682,12 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
 
                 // Continue fetching to fill the page
                 AndroidLog.d("MediaSession", "Fetch #$fetchCount: Have ${allItems.size}/$hardCap items, cursor exists, continuing...")
-                currentCursor = nextCursor
+                currentCursor = finalCursor
             }
 
             // Store the cursor for the next page (if more items exist)
-            if (!finalCursor.isNullOrBlank()) {
-                storeCursorForPage(parentId, page + 1, finalCursor)
+            if (language != null || !finalCursor.isNullOrBlank()) {
+                storeCursorForPage(cursorKey, page + 1, finalCursor)
                 AndroidLog.d("MediaSession", "Stored cursor for page ${page + 1}")
             }
 
@@ -694,13 +722,13 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         return cursors.getOrNull(page)
     }
 
-    private fun storeCursorForPage(parentId: String, page: Int, cursor: String) {
-        val cursors = cursorCache.getOrPut(parentId) { mutableListOf() }
-        // Ensure the list is large enough
-        while (cursors.size <= page) {
-            cursors.add(null)
+    private fun storeCursorForPage(parentId: String, page: Int, cursor: String?) {
+        cursorCache.compute(parentId) { _, existing ->
+            val cursors = existing.orEmpty().take(page).toMutableList()
+            while (cursors.size < page) cursors.add(null)
+            cursors.add(cursor)
+            cursors
         }
-        cursors[page] = cursor
     }
 
     // -------------------- Playback --------------------
@@ -860,6 +888,25 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         }
 
         return future
+    }
+
+    private suspend fun loadGuestLanguagePage(
+        parentId: String, language: String, cursor: String?, count: Int
+    ): Pair<List<MediaItem>, String?> {
+        val gameId = parentId.takeIf { it.startsWith(GAME_PREFIX) }?.removePrefix(GAME_PREFIX)
+        val result = getBackendTopStreamsUseCase.byLanguage(language, gameId, cursor, count.coerceAtMost(100))
+        return result.data.map { stream ->
+            createPlayableStreamItem(
+                mediaId = stream.userLogin.ifBlank { stream.id },
+                title = stream.title,
+                artist = stream.userName,
+                artwork = Uri.parse(stream.thumbnailUrl),
+                viewerCount = stream.viewerCount.toString(),
+                gameName = stream.gameName,
+                userLogin = stream.userLogin,
+                startedAtMs = parseTwitchIsoToMs(stream.startedAt)
+            )
+        } to result.pagination?.cursor
     }
 
     // -------------------- Single page loader (cursor-based pagination) --------------------
@@ -1129,7 +1176,7 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                 add(
                     favoriteButton(
                         isFavorite,
-                        if (isFavorite) "Remove from Favorites" else "Add to Favorites"
+                        if (isFavorite) "Remove favorite" else "Save channel"
                     )
                 )
             }
@@ -1145,10 +1192,11 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
 
     private fun favoriteButton(isFavorite: Boolean, displayName: String): CommandButton =
         CommandButton.Builder(
-            if (isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+            if (isFavorite) CommandButton.ICON_CHECK_CIRCLE_FILLED else CommandButton.ICON_PLUS
         )
             .setDisplayName(displayName)
             .setSessionCommand(SessionCommand(PlaybackService.COMMAND_TOGGLE_FAVORITE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_FORWARD, CommandButton.SLOT_OVERFLOW)
             .build()
 
     private fun savedStreamFromCache(mediaId: String): SavedStream? {

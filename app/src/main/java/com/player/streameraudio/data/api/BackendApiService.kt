@@ -32,4 +32,12 @@ interface BackendApiService {
     suspend fun getProfileImage(
         @Query("login") login: String
     ): BackendProfileImageResponse
+
+    @GET("streams-by-language")
+    suspend fun getStreamsByLanguage(
+        @Query("language") language: String,
+        @Query("game_id") gameId: String?,
+        @Query("cursor") cursor: String?,
+        @Query("first") first: Int
+    ): BackendTopChannelsResponse
 }

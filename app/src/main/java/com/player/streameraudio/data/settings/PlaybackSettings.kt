@@ -52,7 +52,8 @@ data class UserSettings(
     val lastPlayedStream: LastPlayedStream? = null,
     val favoriteStreams: List<SavedStream> = emptyList(),
     val recentStreams: List<SavedStream> = emptyList(),
-    val volumeLevelingEnabled: Boolean = false
+    val volumeLevelingEnabled: Boolean = false,
+    val guestStreamLanguage: String? = null
 )
 
 sealed interface ProxyValidationResult {
