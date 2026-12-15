@@ -31,14 +31,18 @@ interface TwitchRepository {
     suspend fun getTopStreams(
         authorization: String,
         clientId: String,
-        after: String? = null
+        after: String? = null,
+        language: String? = null,
+        first: Int = 50
     ): TwitchStreamersResponse
 
     suspend fun getStreamsByGame(
         authorization: String,
         clientId: String,
         gameId: String,
-        after: String? = null
+        after: String? = null,
+        language: String? = null,
+        first: Int = 50
     ): TwitchStreamersResponse
 
     suspend fun getTopGames(

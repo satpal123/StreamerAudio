@@ -1,5 +1,6 @@
 package com.player.streameraudio.data.settings
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -53,7 +54,7 @@ data class UserSettings(
     val favoriteStreams: List<SavedStream> = emptyList(),
     val recentStreams: List<SavedStream> = emptyList(),
     val volumeLevelingEnabled: Boolean = false,
-    val guestStreamLanguage: String? = null
+    @SerialName("guestStreamLanguage") val streamLanguage: String? = null
 )
 
 sealed interface ProxyValidationResult {

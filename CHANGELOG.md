@@ -2,6 +2,10 @@
 
 All notable user-facing changes to Streamer Audio are documented here.
 
+## [2.2.1](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.1) - 2026-12-15
+
+- The language filter on Live and category streams now works with or without Twitch sign-in. The app keeps the selected language across sign-in and sign-out.
+
 ## [2.2.0](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.0) - 2026-12-15
 
 - Favorites and Recently played show current Twitch channel status on the phone and in Android Auto. Status refreshes when you open either list, when you return to the phone Library, and while Android Auto keeps a list subscribed.

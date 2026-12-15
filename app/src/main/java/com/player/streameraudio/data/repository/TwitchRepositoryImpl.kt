@@ -40,18 +40,22 @@ class TwitchRepositoryImpl @Inject constructor(
     override suspend fun getTopStreams(
         authorization: String,
         clientId: String,
-        after: String?
-    ): TwitchStreamersResponse{
-        return twitchApiService.getTopStreams(authorization, clientId, after = after)
+        after: String?,
+        language: String?,
+        first: Int
+    ): TwitchStreamersResponse {
+        return twitchApiService.getTopStreams(authorization, clientId, first, after, language)
     }
 
     override suspend fun getStreamsByGame(
         authorization: String,
         clientId: String,
         gameId: String,
-        after: String?
-    ): TwitchStreamersResponse{
-        return twitchApiService.getStreamsByGame(authorization, clientId, gameId, after = after)
+        after: String?,
+        language: String?,
+        first: Int
+    ): TwitchStreamersResponse {
+        return twitchApiService.getStreamsByGame(authorization, clientId, gameId, first, after, language)
     }
 
     override suspend fun getTopGames(

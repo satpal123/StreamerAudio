@@ -43,7 +43,8 @@ interface TwitchApiService {
         @Header("Authorization") authorization: String,
         @Header("Client-Id") clientId: String,
         @Query("first") first: Int = 50,
-        @Query("after") after: String? = null
+        @Query("after") after: String? = null,
+        @Query("language") language: String? = null
     ): TwitchStreamersResponse
 
     // Streams by Game
@@ -53,7 +54,8 @@ interface TwitchApiService {
         @Header("Client-Id") clientId: String,
         @Query("game_id") gameId: String,
         @Query("first") first: Int = 50,
-        @Query("after") after: String? = null
+        @Query("after") after: String? = null,
+        @Query("language") language: String? = null
     ): TwitchStreamersResponse
 
     // Top Games

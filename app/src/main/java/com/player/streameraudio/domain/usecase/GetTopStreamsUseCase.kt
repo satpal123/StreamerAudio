@@ -15,11 +15,13 @@ class GetTopStreamsUseCase @Inject constructor(
     operator fun invoke(
         authorization: String,
         clientId: String,
-        after: String? = null
+        after: String? = null,
+        language: String? = null,
+        first: Int = 50
     ): Flow<ResponseState<Pair<List<TwitchStream>, String?>>> = flow {
         try {
             emit(ResponseState.Loading())
-            val response = repository.getTopStreams(authorization, clientId, after)
+            val response = repository.getTopStreams(authorization, clientId, after, language, first)
             val streams = response.streamers
             val nextCursor = response.pagination?.cursor
             emit(ResponseState.Success(Pair(streams, nextCursor)))

@@ -11,12 +11,12 @@ Streamer Audio is not affiliated with, endorsed by, or sponsored by Twitch Inter
 
 ## Install
 
-The latest stable version is **2.2.0** (version code 9).
+The latest stable version is **2.2.1** (version code 10).
 
-Use the [`v2.2.0` tag](https://github.com/satpal123/StreamerAudio/tree/v2.2.0) when checking out the corresponding source.
+Use the [`v2.2.1` tag](https://github.com/satpal123/StreamerAudio/tree/v2.2.1) when checking out the corresponding source.
 
 - [Open the latest release](https://github.com/satpal123/StreamerAudio/releases/latest) to download the signed Android APK or Play Store AAB.
-- [Open the v2.2.0 release](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.0) to view its complete release notes.
+- [Open the v2.2.1 release](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.1) to view its complete release notes.
 - Read the [changelog](CHANGELOG.md) for the complete release summary.
 
 Android may ask you to allow installation from the browser or file manager used to open the APK. The AAB is intended for Google Play and cannot be installed directly on a phone.
@@ -61,7 +61,7 @@ Live channels, artwork, viewer totals, and theme colours vary over time and by a
 ## What's new in 2.2
 
 - Live and Offline status refreshes automatically when opening Favorites and Recently played on your phone or Android Auto.
-- Guest users can filter Live and category streams by language, with 28 choices plus All languages.
+- Filter Live and category streams by language with or without Twitch sign-in. Choose from 28 languages or select All languages to clear the filter.
 - Android Auto offers Save channel and Remove favorite from browse results and Now Playing.
 - Android Auto shows Offline and Retry for connection failures and resolves a fresh stream URL when resuming playback.
 - In-app update checks use Google Play's flexible flow for Play installations and signed GitHub APK links for direct installations.
@@ -140,8 +140,8 @@ The [`Android CI and Release`](.github/workflows/android-build.yml) workflow use
 Develop pre-releases use tags such as `develop-2.0.0.42`. Production releases are created from explicit version tags:
 
 ```shell
-git tag -a v2.2.0 -m "Streamer Audio 2.2.0"
-git push origin v2.2.0
+git tag -a v2.2.1 -m "Streamer Audio 2.2.1"
+git push origin v2.2.1
 ```
 
 Configure these repository secrets under **Settings → Secrets and variables → Actions**:

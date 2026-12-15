@@ -17,8 +17,8 @@ android {
         applicationId = "com.player.streameraudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "2.2.0"
+        versionCode = 10
+        versionName = "2.2.1"
         val localProperties = Properties().apply {
             rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
         }

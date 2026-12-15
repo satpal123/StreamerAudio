@@ -810,9 +810,7 @@ private fun LiveStreamsScreen(
     onRetry: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
-        if (!state.authenticated) {
-            GuestLanguageMenu(state.settings.guestStreamLanguage, viewModel::setGuestStreamLanguage)
-        }
+        StreamLanguageMenu(state.settings.streamLanguage, viewModel::setStreamLanguage)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             ContentScreen(
                 state,
@@ -820,7 +818,7 @@ private fun LiveStreamsScreen(
                 onLoadMore = viewModel::loadNextPage,
                 favoriteKeys = favoriteKeys,
                 onToggleFavorite = viewModel::toggleFavorite,
-                emptyMessage = if (!state.authenticated && state.settings.guestStreamLanguage != null) {
+                emptyMessage = if (state.settings.streamLanguage != null) {
                     stringResource(R.string.no_live_streams_in_language)
                 } else null,
                 onItem = onItem
@@ -829,19 +827,19 @@ private fun LiveStreamsScreen(
     }
 }
 
-private val guestStreamLanguages = listOf(
+private val streamLanguages = listOf(
     "ar", "bg", "cs", "da", "de", "el", "en", "es", "fi", "fr", "hu", "id", "it",
     "ja", "ko", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr",
     "uk", "vi", "zh"
 )
 
 @Composable
-private fun GuestLanguageMenu(selected: String?, onSelect: (String?) -> Unit) {
+private fun StreamLanguageMenu(selected: String?, onSelect: (String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val locale = LocalLocale.current.platformLocale
     val allLanguages = stringResource(R.string.all_stream_languages)
     val labels = remember(locale) {
-        guestStreamLanguages.associateWith { Locale.forLanguageTag(it).getDisplayLanguage(locale) }
+        streamLanguages.associateWith { Locale.forLanguageTag(it).getDisplayLanguage(locale) }
     }
     Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         OutlinedButton(onClick = { expanded = true }) {

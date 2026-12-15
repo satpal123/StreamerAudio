@@ -414,7 +414,7 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         private const val SEARCH_PREFIX = "search:"
         private const val OFFLINE_RETRY_PREFIX = "offline-retry:"
 
-        fun supportsGuestLanguage(parentId: String): Boolean =
+        fun supportsStreamLanguage(parentId: String): Boolean =
             parentId == TOP_STREAMS || parentId.startsWith(GAME_PREFIX)
 
         private const val EXTRA_STARTED_AT_MS = "startedAtMs"
@@ -634,9 +634,14 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                 return@future
             }
 
-            val language = playbackSettingsRepository.settings.value.guestStreamLanguage
-                ?.takeIf { bearer == null && supportsGuestLanguage(parentId) }
-            val cursorKey = if (language == null) parentId else "$parentId:language=$language:size=$hardCap"
+            val language = playbackSettingsRepository.settings.value.streamLanguage
+                ?.takeIf { supportsStreamLanguage(parentId) }
+            val cursorKey = if (supportsStreamLanguage(parentId)) {
+                val source = if (bearer == null) "guest" else "twitch"
+                "$parentId:$source:language=${language.orEmpty()}:size=$hardCap"
+            } else {
+                parentId
+            }
             // A cursor is only valid for the query that produced it.
             val cursor = getCursorForPage(cursorKey, page)
             if (language != null && page > 0 && cursor == null) {
@@ -661,7 +666,12 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                     loadSinglePage(parentId, bearer, loggedinUserId, currentCursor, hardCap - allItems.size)
                 } else {
                     try {
-                        loadGuestLanguagePage(parentId, language, currentCursor, hardCap - allItems.size)
+                        val remaining = hardCap - allItems.size
+                        if (bearer == null) {
+                            loadGuestLanguagePage(parentId, language, currentCursor, remaining)
+                        } else {
+                            loadSinglePage(parentId, bearer, loggedinUserId, currentCursor, remaining, language)
+                        }
                     } catch (error: CancellationException) {
                         future.cancel(false)
                         throw error
@@ -939,7 +949,8 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         bearer: String?,
         loggedinUserId: String?,
         cursor: String?,
-        maxItems: Int
+        maxItems: Int,
+        language: String? = null
     ): Pair<List<MediaItem>, String?> {
 
         if (maxItems <= 0) return Pair(emptyList(), null)
@@ -971,57 +982,55 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
             }
         }
 
-        // TOP_STREAMS
-        if (parentId == TOP_STREAMS) {
-            if (bearer.isNullOrBlank()) {
-                // Backend response
-                val state = awaitNonLoading(getBackendTopStreamsUseCase(cursor))
-                return when (state) {
-                    is ResponseState.Error -> Pair(emptyList(), null)
-                    is ResponseState.Success -> {
-                        val (streams, nextCursor) = state.data ?: Pair(emptyList(), null)
-                        val items = streams.take(maxItems).map { stream ->
-                            val art = try { Uri.parse(stream.thumbnailUrl) } catch (_: Exception) { null }
-                            val playbackId = stream.userLogin.takeIf { it.isNotBlank() } ?: stream.id
-                            val startedAtMs = parseTwitchIsoToMs(stream.startedAt)
-
-                            createPlayableStreamItem(
-                                mediaId = playbackId,
-                                title = stream.title,
-                                artist = stream.userName,
-                                artwork = art,
-                                viewerCount = stream.viewerCount.toString(),
-                                gameName = stream.gameName,
-                                userLogin = stream.userLogin,
-                                startedAtMs = startedAtMs
-                            )
-                        }
-                        Pair(items, nextCursor)
-                    }
-                    else -> Pair(emptyList(), null)
-                }
+        if (bearer != null && supportsStreamLanguage(parentId)) {
+            val first = if (language == null) DEFAULT_PAGE_SIZE else maxItems.coerceAtMost(100)
+            val streams = if (parentId == TOP_STREAMS) {
+                getTopStreamsUseCase(bearer, Constants.TWITCH_CLIENT_ID, cursor, language, first)
             } else {
-                // Twitch API response
-                val state = awaitNonLoading(getTopStreamsUseCase(bearer, Constants.TWITCH_CLIENT_ID, cursor))
-                return when (state) {
-                    is ResponseState.Error -> Pair(emptyList(), null)
-                    is ResponseState.Success -> {
-                        val (streams, nextCursor) = state.data ?: Pair(emptyList(), null)
-                        val items = streams.take(maxItems).map { stream ->
-                            createPlayableStreamItem(
-                                mediaId = stream.userId,
-                                title = stream.title,
-                                artist = stream.userName,
-                                artwork = Uri.parse(stream.thumbnailUrl.replace("{width}", "440").replace("{height}", "248")),
-                                viewerCount = stream.viewerCount.toString(),
-                                gameName = stream.gameName,
-                                userLogin = stream.userLogin
-                            )
-                        }
-                        Pair(items, nextCursor)
+                val gameId = parentId.removePrefix(GAME_PREFIX)
+                getStreamsByGameUseCase(bearer, Constants.TWITCH_CLIENT_ID, gameId, cursor, language, first)
+            }
+            val state = awaitNonLoading(streams)
+            if (language != null && state is ResponseState.Error) error(state.message.orEmpty())
+
+            val (items, nextCursor) = state.data ?: return emptyList<MediaItem>() to null
+            return items.take(maxItems).map { stream ->
+                createPlayableStreamItem(
+                    mediaId = stream.userId,
+                    title = stream.title,
+                    artist = stream.userName,
+                    artwork = Uri.parse(stream.thumbnailUrl.replace("{width}", "440").replace("{height}", "248")),
+                    viewerCount = stream.viewerCount.toString(),
+                    gameName = stream.gameName,
+                    userLogin = stream.userLogin
+                )
+            } to nextCursor
+        }
+
+        if (parentId == TOP_STREAMS) {
+            val state = awaitNonLoading(getBackendTopStreamsUseCase(cursor))
+            return when (state) {
+                is ResponseState.Success -> {
+                    val (streams, nextCursor) = state.data ?: Pair(emptyList(), null)
+                    val items = streams.take(maxItems).map { stream ->
+                        val art = try { Uri.parse(stream.thumbnailUrl) } catch (_: Exception) { null }
+                        val playbackId = stream.userLogin.takeIf { it.isNotBlank() } ?: stream.id
+                        val startedAtMs = parseTwitchIsoToMs(stream.startedAt)
+
+                        createPlayableStreamItem(
+                            mediaId = playbackId,
+                            title = stream.title,
+                            artist = stream.userName,
+                            artwork = art,
+                            viewerCount = stream.viewerCount.toString(),
+                            gameName = stream.gameName,
+                            userLogin = stream.userLogin,
+                            startedAtMs = startedAtMs
+                        )
                     }
-                    else -> Pair(emptyList(), null)
+                    Pair(items, nextCursor)
                 }
+                else -> Pair(emptyList(), null)
             }
         }
 
@@ -1053,55 +1062,29 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         if (parentId.startsWith(GAME_PREFIX)) {
             val gameId = parentId.removePrefix(GAME_PREFIX)
 
-            if (bearer.isNullOrBlank()) {
-                // Backend response
-                val state = awaitNonLoading(getBackendChannelsUseCase(gameId, cursor))
-                return when (state) {
-                    is ResponseState.Error -> Pair(emptyList(), null)
-                    is ResponseState.Success -> {
-                        val (channels, nextCursor) = state.data ?: Pair(emptyList(), null)
-                        val items = channels.take(maxItems).map { channel ->
-                            val art = try { Uri.parse(channel.thumbnailUrl) } catch (_: Exception) { null }
-                            val playbackId = channel.userLogin.takeIf { it.isNotBlank() } ?: channel.id
-                            val startedAtMs = parseTwitchIsoToMs(channel.startedAt)
+            val state = awaitNonLoading(getBackendChannelsUseCase(gameId, cursor))
+            return when (state) {
+                is ResponseState.Success -> {
+                    val (channels, nextCursor) = state.data ?: Pair(emptyList(), null)
+                    val items = channels.take(maxItems).map { channel ->
+                        val art = try { Uri.parse(channel.thumbnailUrl) } catch (_: Exception) { null }
+                        val playbackId = channel.userLogin.takeIf { it.isNotBlank() } ?: channel.id
+                        val startedAtMs = parseTwitchIsoToMs(channel.startedAt)
 
-                            createPlayableStreamItem(
-                                mediaId = playbackId,
-                                title = channel.title,
-                                artist = channel.userName,
-                                artwork = art,
-                                viewerCount = channel.viewerCount.toString(),
-                                gameName = channel.gameName,
-                                userLogin = channel.userLogin,
-                                startedAtMs = startedAtMs
-                            )
-                        }
-                        Pair(items, nextCursor)
+                        createPlayableStreamItem(
+                            mediaId = playbackId,
+                            title = channel.title,
+                            artist = channel.userName,
+                            artwork = art,
+                            viewerCount = channel.viewerCount.toString(),
+                            gameName = channel.gameName,
+                            userLogin = channel.userLogin,
+                            startedAtMs = startedAtMs
+                        )
                     }
-                    else -> Pair(emptyList(), null)
+                    Pair(items, nextCursor)
                 }
-            } else {
-                // Twitch API response
-                val state = awaitNonLoading(getStreamsByGameUseCase(bearer, Constants.TWITCH_CLIENT_ID, gameId, cursor))
-                return when (state) {
-                    is ResponseState.Error -> Pair(emptyList(), null)
-                    is ResponseState.Success -> {
-                        val (channels, nextCursor) = state.data ?: Pair(emptyList(), null)
-                        val items = channels.take(maxItems).map { channel ->
-                            createPlayableStreamItem(
-                                mediaId = channel.userId,
-                                title = channel.title,
-                                artist = channel.userName,
-                                artwork = Uri.parse(channel.thumbnailUrl.replace("{width}", "440").replace("{height}", "248")),
-                                viewerCount = channel.viewerCount.toString(),
-                                gameName = channel.gameName,
-                                userLogin = channel.userLogin
-                            )
-                        }
-                        Pair(items, nextCursor)
-                    }
-                    else -> Pair(emptyList(), null)
-                }
+                else -> Pair(emptyList(), null)
             }
         }
 

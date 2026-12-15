@@ -16,11 +16,13 @@ class GetStreamsByGameUseCase @Inject constructor(
         authorization: String,
         clientId: String,
         gameId: String,
-        after: String? = null
+        after: String? = null,
+        language: String? = null,
+        first: Int = 50
     ): Flow<ResponseState<Pair<List<TwitchStream>, String?>>> = flow {
         try {
             emit(ResponseState.Loading())
-            val response = repository.getStreamsByGame(authorization, clientId, gameId, after)
+            val response = repository.getStreamsByGame(authorization, clientId, gameId, after, language, first)
             val streams = response.streamers
             val nextCursor = response.pagination?.cursor
             emit(ResponseState.Success(Pair(streams, nextCursor)))

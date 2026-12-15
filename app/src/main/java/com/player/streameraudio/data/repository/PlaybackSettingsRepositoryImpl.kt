@@ -147,8 +147,8 @@ class PlaybackSettingsRepositoryImpl @Inject constructor(
         dataStore.updateData { it.copy(volumeLevelingEnabled = enabled) }
     }
 
-    override suspend fun setGuestStreamLanguage(language: String?) {
-        dataStore.updateData { it.copy(guestStreamLanguage = language) }
+    override suspend fun setStreamLanguage(language: String?) {
+        dataStore.updateData { it.copy(streamLanguage = language) }
     }
 
     private fun normalized(name: String, baseUrl: String): Result<String> =

@@ -91,9 +91,8 @@ class MainViewModel @Inject constructor(
                         selectedSleepTimerMinutes = if (value.sleepTimerDeadlineEpochMs == null) null else it.selectedSleepTimerMinutes
                     )
                 }
-                if (!previous.authenticated &&
-                    previous.settings.guestStreamLanguage != value.guestStreamLanguage &&
-                    previous.currentParentId?.let(CustomMediaLibrarySessionCallback::supportsGuestLanguage) == true
+                if (previous.settings.streamLanguage != value.streamLanguage &&
+                    previous.currentParentId?.let(CustomMediaLibrarySessionCallback::supportsStreamLanguage) == true
                 ) {
                     reloadCurrentSection()
                 }
@@ -221,9 +220,9 @@ class MainViewModel @Inject constructor(
 
     fun play(item: MediaItem) = playbackConnection.play(item)
 
-    fun setGuestStreamLanguage(language: String?) {
+    fun setStreamLanguage(language: String?) {
         viewModelScope.launch {
-            runCatching { settingsRepository.setGuestStreamLanguage(language) }
+            runCatching { settingsRepository.setStreamLanguage(language) }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
                     _uiState.update { it.copy(errorMessage = "Couldn't save the stream language.") }
