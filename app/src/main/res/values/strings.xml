@@ -10,6 +10,18 @@
     <string name="stream_language_filter">Language: %1$s</string>
     <string name="all_stream_languages">All languages</string>
     <string name="no_live_streams_in_language">No live streams found in this language.</string>
+    <string name="apk_update_available">Streamer Audio %1$s is available. Download it here, then confirm installation in Android.</string>
+    <string name="download_update">Download update</string>
+    <string name="downloading_update">Downloading update…</string>
+    <string name="update_download_percent">Downloading update: %1$d%%</string>
+    <string name="verifying_update">Verifying update…</string>
+    <string name="update_keep_browsing">Keep browsing</string>
+    <string name="apk_update_ready">Update ready to install</string>
+    <string name="apk_update_install_help">Android will ask you to confirm installation.</string>
+    <string name="install_update">Install update</string>
+    <string name="apk_download_failed">Couldn’t download or verify the update. Please try again.</string>
+    <string name="retry_update_download">Retry download</string>
+    <string name="update_later">Later</string>
     <string name="oauth_app_link_verification_failed">Secure Twitch sign-in is not configured for this app build. Update the site\'s Digital Asset Links file and try again.</string>
     <string name="oauth_app_link_verification_timed_out">Twitch sign-in verification timed out. Check your connection and try again.</string>
     <!-- Strings used for fragments for navigation -->

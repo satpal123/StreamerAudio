@@ -7,7 +7,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import javax.inject.Inject
@@ -15,9 +18,10 @@ import javax.inject.Singleton
 
 data class DirectUpdate(
     val versionName: String,
-    val downloadUrl: String,
-    val releaseUrl: String
+    val apk: GitHubApk
 )
+
+data class GitHubApk(val url: HttpUrl, val size: Long, val sha256: String?)
 
 sealed interface DirectUpdateResult {
     data class Available(val update: DirectUpdate) : DirectUpdateResult
@@ -49,30 +53,9 @@ class GitHubUpdateChecker @Inject constructor(
 
         client.newCall(request).execute().use { response ->
             check(response.isSuccessful) { "Update check failed (${response.code})" }
-            val body = response.body.string()
-            val release = Json.parseToJsonElement(body) as? JsonObject
-                ?: error("GitHub returned an invalid release")
-            val version = release.string("tag_name").removePrefix("v").removePrefix("V")
-            val releaseUrl = release.string("html_url")
-            val apkUrl = (release["assets"] as? JsonArray)
-                ?.mapNotNull { it as? JsonObject }
-                ?.firstOrNull { it.stringOrNull("name")?.endsWith(".apk", ignoreCase = true) == true }
-                ?.stringOrNull("browser_download_url")
-                ?: releaseUrl
-
-            return if (VersionComparator.isNewer(version, BuildConfig.VERSION_NAME)) {
-                DirectUpdateResult.Available(DirectUpdate(version, apkUrl, releaseUrl))
-            } else {
-                DirectUpdateResult.UpToDate
-            }
+            return readGitHubRelease(response.body.string(), BuildConfig.VERSION_NAME)
         }
     }
-
-    private fun JsonObject.string(name: String): String =
-        stringOrNull(name)?.takeIf { it.isNotBlank() } ?: error("GitHub release is missing $name")
-
-    private fun JsonObject.stringOrNull(name: String): String? =
-        runCatching { get(name)?.jsonPrimitive?.content }.getOrNull()
 
     private companion object {
         const val GOOGLE_PLAY_PACKAGE = "com.android.vending"
@@ -80,6 +63,33 @@ class GitHubUpdateChecker @Inject constructor(
             "https://api.github.com/repos/satpal123/StreamerAudio/releases/latest"
     }
 }
+
+internal fun readGitHubRelease(content: String, currentVersion: String): DirectUpdateResult {
+    val release = Json.parseToJsonElement(content) as? JsonObject ?: error("Invalid GitHub release")
+    val tag = release.getValue("tag_name").jsonPrimitive.content
+    val version = tag.removePrefix("v").removePrefix("V")
+    if (!VersionComparator.isNewer(version, currentVersion)) return DirectUpdateResult.UpToDate
+
+    val apk = (release["assets"] as? JsonArray)?.firstNotNullOfOrNull { asset ->
+        val entry = asset as? JsonObject ?: return@firstNotNullOfOrNull null
+        val name = entry["name"]?.jsonPrimitive?.content ?: return@firstNotNullOfOrNull null
+        val url = entry["browser_download_url"]?.jsonPrimitive?.content?.toHttpUrlOrNull()
+            ?: return@firstNotNullOfOrNull null
+        val size = entry["size"]?.jsonPrimitive?.longOrNull ?: return@firstNotNullOfOrNull null
+        val path = listOf("satpal123", "StreamerAudio", "releases", "download", tag, name)
+        if (!name.endsWith(".apk", ignoreCase = true) || !url.isHttps || url.host != "github.com" ||
+            url.port != 443 || url.pathSegments != path || size !in 1..MAX_APK_BYTES
+        ) return@firstNotNullOfOrNull null
+
+        val digest = entry["digest"]?.jsonPrimitive?.content
+            ?.takeIf { it.matches(SHA256_DIGEST) }?.substringAfter(':')
+        GitHubApk(url, size, digest)
+    } ?: error("This release does not have an APK available")
+    return DirectUpdateResult.Available(DirectUpdate(version, apk))
+}
+
+private const val MAX_APK_BYTES = 100L * 1024 * 1024
+private val SHA256_DIGEST = Regex("sha256:[a-fA-F0-9]{64}")
 
 object VersionComparator {
     fun isNewer(candidate: String, current: String): Boolean {

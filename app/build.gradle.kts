@@ -17,8 +17,8 @@ android {
         applicationId = "com.player.streameraudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.2.1"
+        versionCode = 11
+        versionName = "2.2.2"
         val localProperties = Properties().apply {
             rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
         }
@@ -28,6 +28,7 @@ android {
             ?: ""
         buildConfigField("String", "TWITCH_CLIENT_ID", "\"$twitchClientId\"")
         buildConfigField("String", "TWITCH_REDIRECT_URL", "\"https://streameraudio-twitch-backend.netlify.app/oauth/callback\"")
+        buildConfigField("boolean", "GITHUB_APK_UPDATES", "false")
         manifestPlaceholders["appLabel"] = "Streamer Audio"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -68,6 +69,11 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
             buildConfigField("boolean", "USE_DEMO_CONTENT", "false")
+        }
+        create("github") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "GITHUB_APK_UPDATES", "true")
         }
     }
     compileOptions {
@@ -142,7 +148,7 @@ dependencies {
 }
 
 tasks.configureEach {
-    if (name == "bundleRelease" || name == "assembleRelease") {
+    if (name in setOf("bundleRelease", "assembleRelease", "assembleGithub", "bundleGithub")) {
         doFirst {
             val required = listOf("ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")
             val missing = required.filter { System.getenv(it).isNullOrBlank() }

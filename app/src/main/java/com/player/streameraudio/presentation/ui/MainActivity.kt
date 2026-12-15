@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -13,8 +14,9 @@ import androidx.browser.auth.AuthTabIntent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.appupdate.AppUpdateOptions
@@ -24,26 +26,31 @@ import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.player.streameraudio.BuildConfig
 import com.player.streameraudio.R
-import com.player.streameraudio.data.update.DirectUpdateResult
 import com.player.streameraudio.data.update.GitHubUpdateChecker
 import com.player.streameraudio.data.util.Constants
 import com.player.streameraudio.presentation.update.AppUpdateUiState
+import com.player.streameraudio.presentation.update.GitHubUpdateViewModel
 import com.player.streameraudio.presentation.update.UpdateAction
 import com.player.streameraudio.presentation.ui.theme.StreamerAudioTheme
 import com.player.streameraudio.presentation.viewmodel.MainViewModel
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private val githubUpdates: GitHubUpdateViewModel by viewModels()
     @Inject lateinit var githubUpdateChecker: GitHubUpdateChecker
 
     private lateinit var appUpdateManager: AppUpdateManager
+    private val useGitHubUpdates by lazy {
+        BuildConfig.GITHUB_APK_UPDATES && !githubUpdateChecker.isInstalledFromGooglePlay()
+    }
     private var updateState by mutableStateOf<AppUpdateUiState>(AppUpdateUiState.Idle)
+    private val apkInstallPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (useGitHubUpdates && packageManager.canRequestPackageInstalls()) installDownloadedApk()
+        }
     private val playUpdateLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode != Activity.RESULT_OK && updateState !is AppUpdateUiState.ReadyToInstall) {
@@ -82,14 +89,16 @@ class MainActivity : ComponentActivity() {
         appUpdateManager = AppUpdateManagerFactory.create(this)
         setContent {
             StreamerAudioTheme {
+                val visibleUpdateState = if (useGitHubUpdates) githubUpdates.state.collectAsStateWithLifecycle().value
+                else updateState
                 StreamerAudioApp(
                     viewModel = viewModel,
                     onLogin = ::launchTwitchLogin,
-                    updateState = updateState,
+                    updateState = visibleUpdateState,
                     onCheckForUpdates = { checkForUpdates(manual = true) },
                     onStartUpdate = ::startUpdate,
                     onDismissUpdate = ::dismissUpdatePrompt,
-                    onCompleteUpdate = appUpdateManager::completeUpdate
+                    onCompleteUpdate = ::completeUpdate
                 )
             }
         }
@@ -99,12 +108,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        appUpdateManager.registerListener(installStateListener)
+        if (!useGitHubUpdates) appUpdateManager.registerListener(installStateListener)
     }
 
     override fun onResume() {
         super.onResume()
-        if (::appUpdateManager.isInitialized) {
+        if (!useGitHubUpdates && ::appUpdateManager.isInitialized) {
             appUpdateManager.appUpdateInfo.addOnSuccessListener { info ->
                 if (info.installStatus() == InstallStatus.DOWNLOADED) {
                     updateState = AppUpdateUiState.ReadyToInstall
@@ -114,35 +123,16 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (::appUpdateManager.isInitialized) appUpdateManager.unregisterListener(installStateListener)
+        if (!useGitHubUpdates && ::appUpdateManager.isInitialized) appUpdateManager.unregisterListener(installStateListener)
         super.onStop()
     }
 
     private fun checkForUpdates(manual: Boolean) {
-        if (manual) updateState = AppUpdateUiState.Checking
-        if (githubUpdateChecker.isInstalledFromGooglePlay()) {
-            checkGooglePlayUpdate()
+        if (useGitHubUpdates) {
+            githubUpdates.check(manual)
         } else {
-            lifecycleScope.launch(Dispatchers.IO) {
-                val result = runCatching { githubUpdateChecker.check() }
-                withContext(Dispatchers.Main) {
-                    updateState = result.fold(
-                        onSuccess = { value ->
-                            when (value) {
-                                is DirectUpdateResult.Available -> AppUpdateUiState.Available(
-                                    versionName = value.update.versionName,
-                                    action = UpdateAction.DirectDownload(value.update.downloadUrl)
-                                )
-                                DirectUpdateResult.UpToDate -> AppUpdateUiState.UpToDate
-                            }
-                        },
-                        onFailure = {
-                            if (manual) AppUpdateUiState.Error("Couldn't check for updates. Check your connection and try again.")
-                            else AppUpdateUiState.Idle
-                        }
-                    )
-                }
-            }
+            if (manual) updateState = AppUpdateUiState.Checking
+            checkGooglePlayUpdate()
         }
     }
 
@@ -165,7 +155,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startUpdate(action: UpdateAction) {
         when (action) {
-            is UpdateAction.DirectDownload -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(action.url)))
+            is UpdateAction.DirectDownload -> if (useGitHubUpdates) githubUpdates.download(action)
             UpdateAction.GooglePlay -> appUpdateManager.appUpdateInfo.addOnSuccessListener { info ->
                 runCatching {
                     appUpdateManager.startUpdateFlowForResult(
@@ -181,8 +171,38 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun dismissUpdatePrompt() {
+        if (useGitHubUpdates) {
+            githubUpdates.dismissPrompt()
+            return
+        }
         val available = updateState as? AppUpdateUiState.Available ?: return
         updateState = available.copy(prompt = false)
+    }
+
+    private fun completeUpdate() {
+        if (useGitHubUpdates) installDownloadedApk() else appUpdateManager.completeUpdate()
+    }
+
+    private fun installDownloadedApk() {
+        val ready = githubUpdates.state.value as? AppUpdateUiState.ApkReady ?: return
+        if (!ready.file.isFile) {
+            githubUpdates.reportInstallerError()
+            return
+        }
+        runCatching {
+            if (!packageManager.canRequestPackageInstalls()) {
+                apkInstallPermissionLauncher.launch(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null))
+                )
+            } else {
+                val uri = FileProvider.getUriForFile(this, "$packageName.updates", ready.file)
+                startActivity(Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                })
+                githubUpdates.dismissPrompt()
+            }
+        }.onFailure { githubUpdates.reportInstallerError() }
     }
 
     private fun launchTwitchLogin() {

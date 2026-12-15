@@ -78,6 +78,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -223,11 +224,18 @@ fun StreamerAudioApp(
                     if (availableUpdate.action is UpdateAction.GooglePlay) {
                         "A new version of Streamer Audio is available on Google Play. You can keep using the app while it downloads."
                     } else {
-                        "Streamer Audio ${availableUpdate.versionName} is available. Android will ask before installing the signed APK."
+                        stringResource(R.string.apk_update_available, availableUpdate.versionName)
                     }
                 )
             },
-            confirmButton = { TextButton(onClick = { onStartUpdate(availableUpdate.action); onDismissUpdate() }) { Text("Update") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDismissUpdate()
+                    onStartUpdate(availableUpdate.action)
+                }) {
+                    Text(if (availableUpdate.action is UpdateAction.GooglePlay) "Update" else stringResource(R.string.download_update))
+                }
+            },
             dismissButton = { TextButton(onClick = onDismissUpdate) { Text("Later") } }
         )
     }
@@ -237,6 +245,52 @@ fun StreamerAudioApp(
             title = { Text("Update ready") },
             text = { Text("Restart Streamer Audio to finish installing the update.") },
             confirmButton = { TextButton(onClick = onCompleteUpdate) { Text("Restart") } }
+        )
+    }
+    if (updateState is AppUpdateUiState.Downloading && updateState.prompt) {
+        AlertDialog(
+            onDismissRequest = onDismissUpdate,
+            title = {
+                Text(stringResource(if (updateState.percent == 100) R.string.verifying_update else R.string.downloading_update))
+            },
+            text = {
+                val percent = updateState.percent
+                if (percent == null || percent == 100) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                        Text(stringResource(R.string.update_download_percent, percent))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissUpdate) { Text(stringResource(R.string.update_keep_browsing)) }
+            }
+        )
+    }
+    if (updateState is AppUpdateUiState.ApkReady && updateState.prompt) {
+        AlertDialog(
+            onDismissRequest = onDismissUpdate,
+            title = { Text(stringResource(R.string.apk_update_ready)) },
+            text = { Text(stringResource(R.string.apk_update_install_help)) },
+            confirmButton = { TextButton(onClick = onCompleteUpdate) { Text(stringResource(R.string.install_update)) } },
+            dismissButton = { TextButton(onClick = onDismissUpdate) { Text(stringResource(R.string.update_later)) } }
+        )
+    }
+    if (updateState is AppUpdateUiState.ApkDownloadFailed && updateState.prompt) {
+        AlertDialog(
+            onDismissRequest = onDismissUpdate,
+            text = { Text(stringResource(R.string.apk_download_failed)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDismissUpdate()
+                    onStartUpdate(updateState.action)
+                }) {
+                    Text(stringResource(R.string.retry_update_download))
+                }
+            },
+            dismissButton = { TextButton(onClick = onDismissUpdate) { Text(stringResource(R.string.update_later)) } }
         )
     }
 
@@ -1389,14 +1443,27 @@ private fun SettingsScreen(
                     } else {
                         "Version ${updateState.versionName} is available"
                     }
-                    is AppUpdateUiState.Downloading -> updateState.percent?.let { "Downloading update: $it%" } ?: "Downloading update…"
+                    is AppUpdateUiState.Downloading -> when (val percent = updateState.percent) {
+                        null -> stringResource(R.string.downloading_update)
+                        100 -> stringResource(R.string.verifying_update)
+                        else -> stringResource(R.string.update_download_percent, percent)
+                    }
                     AppUpdateUiState.ReadyToInstall -> "Restart to finish the update"
+                    is AppUpdateUiState.ApkReady -> stringResource(R.string.apk_update_ready)
+                    is AppUpdateUiState.ApkDownloadFailed -> stringResource(R.string.apk_download_failed)
                     AppUpdateUiState.UpToDate -> "You're up to date · Version ${BuildConfig.VERSION_NAME}"
                     is AppUpdateUiState.Error -> updateState.message
                     AppUpdateUiState.Idle -> "Installed version ${BuildConfig.VERSION_NAME}"
                 }
+                val updateActionLabel = when {
+                    updateState is AppUpdateUiState.ApkReady -> stringResource(R.string.install_update)
+                    updateState is AppUpdateUiState.ApkDownloadFailed -> stringResource(R.string.retry_update_download)
+                    updateState is AppUpdateUiState.Available && updateState.action is UpdateAction.DirectDownload ->
+                        stringResource(R.string.download_update)
+                    else -> "Check for updates"
+                }
                 ListItem(
-                    headlineContent = { Text("Check for updates") },
+                    headlineContent = { Text(updateActionLabel) },
                     supportingContent = { Text(updateDescription) },
                     trailingContent = {
                         if (updateState is AppUpdateUiState.Checking || updateState is AppUpdateUiState.Downloading) {
@@ -1410,11 +1477,12 @@ private fun SettingsScreen(
                         .clickable(enabled = updateState !is AppUpdateUiState.Checking && updateState !is AppUpdateUiState.Downloading) {
                             when (updateState) {
                                 is AppUpdateUiState.Available -> onStartUpdate(updateState.action)
-                                AppUpdateUiState.ReadyToInstall -> onCompleteUpdate()
+                                is AppUpdateUiState.ApkDownloadFailed -> onStartUpdate(updateState.action)
+                                AppUpdateUiState.ReadyToInstall, is AppUpdateUiState.ApkReady -> onCompleteUpdate()
                                 else -> onCheckForUpdates()
                             }
                         }
-                        .semantics { contentDescription = "Check for app updates" }
+                        .semantics { contentDescription = updateActionLabel }
                 )
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 ListItem(
