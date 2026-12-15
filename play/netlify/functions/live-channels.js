@@ -17,17 +17,32 @@ exports.handler = async (event) => {
   }
 
   const key = byId ? "user_id" : "user_login";
+  const requested = new Set(values);
   const params = new URLSearchParams({ first: "100" });
-  for (const value of new Set(values)) params.append(key, value);
+  for (const value of requested) params.append(key, value);
   try {
-    const response = await fetchTwitchStreams(params);
-    if (!response.ok) {
-      const status = [400, 429, 503].includes(response.status) ? response.status : 502;
-      return json(status, { error: "Channel status is unavailable" });
+    const live = new Set();
+    const cursors = new Set();
+    for (let page = 0; page < 5; page++) {
+      const response = await fetchTwitchStreams(params);
+      if (!response.ok) {
+        const status = [400, 429, 503].includes(response.status) ? response.status : 502;
+        return json(status, { error: "Channel status is unavailable" });
+      }
+      const result = await response.json();
+      for (const stream of result.data) {
+        if (requested.has(stream[key])) live.add(stream[key]);
+      }
+
+      const cursor = result.pagination?.cursor;
+      if (!cursor || result.data.length === 0 || live.size === requested.size) {
+        return json(200, { live: [...live] });
+      }
+      if (cursors.has(cursor)) break;
+      cursors.add(cursor);
+      params.set("after", cursor);
     }
-    const result = await response.json();
-    if (result.pagination?.cursor) return json(502, { error: "Channel status results were incomplete" });
-    return json(200, { live: result.data.map((stream) => stream[key]) });
+    return json(502, { error: "Channel status results were incomplete" });
   } catch {
     return json(502, { error: "Channel status is unavailable" });
   }
