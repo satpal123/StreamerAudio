@@ -2,22 +2,14 @@
 
 All notable user-facing changes to Streamer Audio are documented here.
 
-## 2.2.0 preview - 2026-12-15
+## [2.2.0](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.0) - 2026-12-15
 
-- Favorites and Recently played now show current channel status on the phone and in Android Auto.
-- Refresh saved channel status when opening or returning to either Library list. Android Auto also refreshes saved lists it keeps subscribed to.
+- Favorites and Recently played show current Twitch channel status on the phone and in Android Auto. Status refreshes when you open either list, when you return to the phone Library, and while Android Auto keeps a list subscribed.
 - Added a guest language filter with 28 choices for Live and category stream lists.
-- Added a distinct Save channel action in Android Auto and fixed saving and removing Favorites from Now Playing.
-
-## 2.2.0 preview - 2026-11-12
-
-- Added automatic and manual update checks.
-- Added Google Play's flexible in-app update flow for Play Store installations.
-- Added signed GitHub APK update links for direct installations.
+- Added Android Auto actions to save and remove favorites from browse results and Now Playing.
+- Added Android Auto Offline messages and Retry actions for browse and playback failures. Playback resumption waits for connectivity and resolves a fresh stream URL.
+- Added automatic and manual app update checks, using Google Play's flexible update flow for Play installations and signed GitHub APK links for direct installations.
 - Added an optional Ko-fi support button in Settings and the project README.
-- Added Android Auto Offline messaging and Retry actions for browse and playback failures.
-- Improved automatic playback resumption by waiting for validated connectivity and resolving a fresh live URL.
-- Added Android Auto favorite actions for browse results and the Now Playing screen.
 
 ## [2.1.0](https://github.com/satpal123/StreamerAudio/releases/tag/v2.1.0) - 2026-11-05
 
