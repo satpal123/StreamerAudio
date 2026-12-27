@@ -218,7 +218,11 @@ class MainViewModel @Inject constructor(
         current.currentParentId?.let { loadSection(it, current.title) }
     }
 
-    fun play(item: MediaItem) = playbackConnection.play(item)
+    fun play(item: MediaItem): Boolean {
+        if (playbackConnection.play(item)) return true
+        _uiState.update { it.copy(errorMessage = "Playback is unavailable. Please try again.") }
+        return false
+    }
 
     fun setStreamLanguage(language: String?) {
         viewModelScope.launch {

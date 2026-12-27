@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Streamer Audio are documented here.
 
+## [2.2.3](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.3) - 2026-12-28
+
+- Channels marked Offline stay visible in Favorites and Recently played with playback disabled.
+- A failed stream start leaves playback controls available so listeners can select another channel or retry.
+
 ## [2.2.2](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.2) - 2026-12-15
 
 - GitHub builds download updates inside Streamer Audio, show download progress, and open Android’s install confirmation when the signed APK is ready.

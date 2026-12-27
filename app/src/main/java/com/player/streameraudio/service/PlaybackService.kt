@@ -45,7 +45,7 @@ class PlaybackService : AudioPlayerService() {
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-          mediaLibrarySession?.let { customMediaLibrarySessionCallback.handlePlayerError(it, error) }
+          mediaLibrarySession?.let(customMediaLibrarySessionCallback::handlePlayerError)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {

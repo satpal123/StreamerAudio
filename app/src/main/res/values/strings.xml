@@ -5,6 +5,7 @@
     <string name="notification_channel_name">streamer_audio</string>
     <string name="live">LIVE</string>
     <string name="saved_channel_offline">Offline</string>
+    <string name="channel_currently_offline">This channel is currently offline.</string>
     <string name="saved_channel_status_unavailable">Status unavailable</string>
     <string name="refresh_stream_status">Refresh stream status</string>
     <string name="stream_language_filter">Language: %1$s</string>

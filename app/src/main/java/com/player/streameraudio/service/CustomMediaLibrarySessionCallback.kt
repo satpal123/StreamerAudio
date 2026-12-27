@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import com.player.streameraudio.R
 import com.player.streameraudio.data.auth.TokenStore
 import com.player.streameraudio.data.network.NetworkMonitor
 import com.player.streameraudio.data.playback.StreamResolver
@@ -53,6 +54,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.guava.future as listenableFuture
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -137,34 +139,26 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         }
     }
 
-    fun handlePlayerError(session: MediaSession, error: PlaybackException) {
+    fun handlePlayerError(session: MediaSession) {
         coroutineScope.launch {
-            retryButtonVisible = true
-            val offline = !networkMonitor.isOnline()
-            val friendlyError = if (offline) {
-                offlinePlaybackException()
+            if (!networkMonitor.isOnline()) {
+                showOfflineError(session)
             } else {
-                PlaybackException(
-                    "Unable to play this stream. Select Retry.",
-                    error,
-                    error.errorCode
-                )
+                showPlaybackFailure(session, "Unable to play this stream. Select Retry.")
             }
-            session.setPlaybackException(friendlyError)
-            updateMediaButtons(session)
         }
     }
 
     fun clearPlaybackError(session: MediaSession) {
         coroutineScope.launch {
             retryButtonVisible = false
-            session.setPlaybackException(null)
             updateMediaButtons(session)
         }
     }
 
     @Volatile
     private var retryButtonVisible = false
+    private var retryRequest: MediaItem? = null
 
     @OptIn(UnstableApi::class)
     override fun onConnect(
@@ -254,7 +248,7 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                     )
                     withContext(Dispatchers.Main) {
                         retryButtonVisible = false
-                        mediaSession.setPlaybackException(null)
+                        retryRequest = null
                         updateMediaButtons(mediaSession, resumedItem)
                     }
                     resumedItem
@@ -312,6 +306,9 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         controller: MediaSession.ControllerInfo
     ): ListenableFuture<SessionResult> {
         val resultFuture = SettableFuture.create<SessionResult>()
+        val currentRequest = retryRequest ?: session.player.currentMediaItem?.let { current ->
+            MediaItem.Builder().setMediaId(current.mediaId).setMediaMetadata(current.mediaMetadata).build()
+        }
         coroutineScope.launch(Dispatchers.IO) {
             if (!networkMonitor.awaitOnline(RETRY_NETWORK_WAIT_MS)) {
                 withContext(Dispatchers.Main) { showOfflineError(session) }
@@ -319,12 +316,8 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                 return@launch
             }
 
-            val requestItem = session.player.currentMediaItem?.let { current ->
-                MediaItem.Builder()
-                    .setMediaId(current.mediaId)
-                    .setMediaMetadata(current.mediaMetadata)
-                    .build()
-            } ?: playbackSettingsRepository.getLastPlayedStream()?.let(::createResumptionRequestItem)
+            val requestItem = currentRequest
+                ?: playbackSettingsRepository.getLastPlayedStream()?.let(::createResumptionRequestItem)
             if (requestItem == null) {
                 resultFuture.set(SessionResult(SessionError.ERROR_BAD_VALUE))
                 return@launch
@@ -340,7 +333,6 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                 ).await()
                 withContext(Dispatchers.Main) {
                     retryButtonVisible = false
-                    session.setPlaybackException(null)
                     session.player.setMediaItems(
                         resolved.mediaItems,
                         resolved.startIndex,
@@ -351,18 +343,10 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                     updateMediaButtons(session)
                 }
                 resultFuture.set(SessionResult(SessionResult.RESULT_SUCCESS))
-            } catch (error: Exception) {
-                withContext(Dispatchers.Main) {
-                    if (!networkMonitor.isOnline()) showOfflineError(session)
-                    else handlePlayerError(
-                        session,
-                        PlaybackException(
-                            "Unable to play this stream. Select Retry.",
-                            error,
-                            PlaybackException.ERROR_CODE_IO_UNSPECIFIED
-                        )
-                    )
-                }
+            } catch (error: CancellationException) {
+                resultFuture.cancel(false)
+                throw error
+            } catch (_: Exception) {
                 resultFuture.set(SessionResult(SessionError.ERROR_IO))
             }
         }
@@ -427,6 +411,7 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         private const val RESUME_RESOLVE_ATTEMPTS = 3
         private const val USER_PLAY_NETWORK_WAIT_MS = 2_000L
         private const val USER_PLAY_RESOLVE_ATTEMPTS = 2
+        private const val OFFLINE_MESSAGE = "Offline. Reconnect to the internet and select Retry."
     }
 
     // Cache cursors for pagination (parentId -> list of cursors by page)
@@ -775,23 +760,27 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         startPositionMs: Long
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
 
-        val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-        val mediaId = mediaItems.firstOrNull()?.mediaId.toString()
-        val existingUri = mediaItems.firstOrNull()?.localConfiguration?.uri
+        val requested = mediaItems.firstOrNull()
+            ?: return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        val mediaId = requested.mediaId
+        val existingUri = requested.localConfiguration?.uri
+
+        if (SavedChannelStatus.from(requested) == SavedChannelStatus.OFFLINE) {
+            val message = context.getString(R.string.channel_currently_offline)
+            mediaSession.sendError(controller, playbackSessionError(message, mediaId))
+            return Futures.immediateFailedFuture(IllegalStateException(message))
+        }
 
         val accessToken = tokenStore.read()?.accessToken
         val bearer = accessToken?.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
 
         if (existingUri != null) {
-            future.set(MediaSession.MediaItemsWithStartPosition(mediaItems, 0, 0L))
-            return future
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(mediaItems, 0, 0L))
         }
 
-        val childItems = mutableListOf<MediaItem>()
-        coroutineScope.future(Dispatchers.IO) {
+        return coroutineScope.listenableFuture(Dispatchers.IO) {
             try {
                 if (!networkMonitor.awaitOnline(USER_PLAY_NETWORK_WAIT_MS)) {
-                    withContext(Dispatchers.Main) { showOfflineError(mediaSession) }
                     throw offlinePlaybackException()
                 }
                 // Unauthenticated playback
@@ -826,35 +815,23 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                     val artwork = avatar ?: Uri.EMPTY
 
                     val finalUrl = resolveWithRetry(streamerLogin, USER_PLAY_RESOLVE_ATTEMPTS)
-
-                    if (finalUrl != null) {
-                        val mediaItem = createLiveMediaItem(
-                            mediaId = mediaId,
-                            title = title,
-                            artist = artist,
-                            artwork = artwork,
-                            streamUrl = Uri.parse(finalUrl),
-                            startedAtMs = startedAtMs,
-                            userLogin = streamerLogin
-                        )
-                        rememberLastPlayed(mediaId, title, artist, artwork, streamerLogin, startedAtMs, gameName)
-                        childItems.add(mediaItem)
-                        withContext(Dispatchers.Main) {
-                            retryButtonVisible = false
-                            mediaSession.setPlaybackException(null)
-                            updateMediaButtons(mediaSession, mediaItem)
-                        }
-                        if (!future.isDone) {
-                            future.set(MediaSession.MediaItemsWithStartPosition(childItems, 0, 0L))
-                        }
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            if (!networkMonitor.isOnline()) showOfflineError(mediaSession)
-                            else showPlaybackFailure(mediaSession, "This stream is unavailable. Select Retry.")
-                        }
-                        if (!future.isDone) future.setException(Exception("Failed to fetch stream URL"))
+                        ?: throw IllegalStateException("Failed to fetch stream URL")
+                    val mediaItem = createLiveMediaItem(
+                        mediaId = mediaId,
+                        title = title,
+                        artist = artist,
+                        artwork = artwork,
+                        streamUrl = Uri.parse(finalUrl),
+                        startedAtMs = startedAtMs,
+                        userLogin = streamerLogin
+                    )
+                    rememberLastPlayed(mediaId, title, artist, artwork, streamerLogin, startedAtMs, gameName)
+                    withContext(Dispatchers.Main) {
+                        retryButtonVisible = false
+                        retryRequest = null
+                        updateMediaButtons(mediaSession, mediaItem)
                     }
-                    return@future
+                    return@listenableFuture MediaSession.MediaItemsWithStartPosition(listOf(mediaItem), 0, 0L)
                 }
 
                 // Authenticated playback
@@ -902,25 +879,24 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
                     startedAtMs,
                     details?.gameName ?: incomingMetadata?.extras?.getString("gameName")
                 )
-                childItems.add(mediaItem)
                 withContext(Dispatchers.Main) {
                     retryButtonVisible = false
-                    mediaSession.setPlaybackException(null)
+                    retryRequest = null
                     updateMediaButtons(mediaSession, mediaItem)
                 }
-                if (!future.isDone) {
-                    future.set(MediaSession.MediaItemsWithStartPosition(childItems, 0, 0L))
-                }
-            } catch (e: Exception) {
+                MediaSession.MediaItemsWithStartPosition(listOf(mediaItem), 0, 0L)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 withContext(Dispatchers.Main) {
-                    if (!networkMonitor.isOnline()) showOfflineError(mediaSession)
-                    else showPlaybackFailure(mediaSession, "Unable to play this stream. Select Retry.")
+                    retryRequest = requested
+                    val message = if (!networkMonitor.isOnline()) OFFLINE_MESSAGE
+                    else "Unable to play this stream. Select Retry."
+                    showPlaybackFailure(mediaSession, message, controller, mediaId)
                 }
-                if (!future.isDone) future.setException(e)
+                throw error
             }
         }
-
-        return future
     }
 
     private suspend fun loadGuestLanguagePage(
@@ -1152,24 +1128,29 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
     }
 
     private fun offlinePlaybackException(): PlaybackException = PlaybackException(
-        "Offline. Reconnect to the internet and select Retry.",
+        OFFLINE_MESSAGE,
         null,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
     )
 
-    private fun showOfflineError(session: MediaSession) {
+    private fun showOfflineError(session: MediaSession) = showPlaybackFailure(session, OFFLINE_MESSAGE)
+
+    private fun showPlaybackFailure(
+        session: MediaSession,
+        message: String,
+        controller: MediaSession.ControllerInfo? = null,
+        mediaId: String? = null
+    ) {
         retryButtonVisible = true
-        session.setPlaybackException(offlinePlaybackException())
+        val error = playbackSessionError(message, mediaId)
+        if (controller == null) session.sendError(error) else session.sendError(controller, error)
         updateMediaButtons(session)
     }
 
-    private fun showPlaybackFailure(session: MediaSession, message: String) {
-        retryButtonVisible = true
-        session.setPlaybackException(
-            PlaybackException(message, null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
-        )
-        updateMediaButtons(session)
-    }
+    private fun playbackSessionError(message: String, mediaId: String?): SessionError =
+        SessionError(SessionError.ERROR_IO, message, Bundle().apply {
+            mediaId?.let { putString(MediaConstants.EXTRA_KEY_MEDIA_ID, it) }
+        })
 
     private fun updateMediaButtons(session: MediaSession, item: MediaItem? = session.player.currentMediaItem) {
         val savedStream = item?.let(::savedStreamFromMediaItem)
@@ -1359,6 +1340,7 @@ class CustomMediaLibrarySessionCallback @Inject constructor(
         }
         return item.buildUpon().setMediaMetadata(
             metadata.buildUpon()
+                .setIsPlayable(status != SavedChannelStatus.OFFLINE)
                 .setDisplayTitle(stream.title)
                 .setSubtitle("${stream.artist} · ${context.getString(status.label)}")
                 .setExtras(extras)

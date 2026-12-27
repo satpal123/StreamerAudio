@@ -179,8 +179,9 @@ fun StreamerAudioApp(
     val snackbar = remember { SnackbarHostState() }
     val favoriteKeys = state.settings.favoriteStreams.map { it.stableKey }.toSet()
     val playAndOpen: (MediaItem) -> Unit = { item ->
-        viewModel.play(item)
-        navController.navigate("player") { launchSingleTop = true }
+        if (viewModel.play(item)) {
+            navController.navigate("player") { launchSingleTop = true }
+        }
     }
 
     LaunchedEffect(state.errorMessage) {
@@ -1103,14 +1104,12 @@ private fun StreamCard(
     val extras = item.mediaMetadata.extras
     val viewers = extras?.getString("viewerCount")
     val game = extras?.getString("gameName")
-    val status = when (extras?.getString(SavedChannelStatus.EXTRA_KEY)) {
-        SavedChannelStatus.OFFLINE.name -> SavedChannelStatus.OFFLINE
-        SavedChannelStatus.UNAVAILABLE.name -> SavedChannelStatus.UNAVAILABLE
-        else -> SavedChannelStatus.LIVE
-    }
+    val status = SavedChannelStatus.from(item) ?: SavedChannelStatus.LIVE
     val isLive = status == SavedChannelStatus.LIVE
+    val canPlay = status != SavedChannelStatus.OFFLINE
     Card(
         onClick = onClick,
+        enabled = canPlay,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
@@ -1164,8 +1163,10 @@ private fun StreamCard(
                     )
                 }
             }
-            FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Default.PlayArrow, "Play")
+            if (canPlay) {
+                FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.PlayArrow, "Play")
+                }
             }
         }
     }

@@ -11,12 +11,12 @@ Streamer Audio is not affiliated with, endorsed by, or sponsored by Twitch Inter
 
 ## Install
 
-The latest stable version is **2.2.2** (version code 11).
+The latest stable version is **2.2.3** (version code 12).
 
-Use the [`v2.2.2` tag](https://github.com/satpal123/StreamerAudio/tree/v2.2.2) when checking out the corresponding source.
+Use the [`v2.2.3` tag](https://github.com/satpal123/StreamerAudio/tree/v2.2.3) when checking out the corresponding source.
 
 - [Open the latest release](https://github.com/satpal123/StreamerAudio/releases/latest) to download the signed Android APK or Play Store AAB.
-- [Open the v2.2.2 release](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.2) to view its complete release notes.
+- [Open the v2.2.3 release](https://github.com/satpal123/StreamerAudio/releases/tag/v2.2.3) to view its complete release notes.
 - Read the [changelog](CHANGELOG.md) for the complete release summary.
 
 Android may ask you to allow installation from the browser or file manager used to open the APK. The AAB is intended for Google Play and cannot be installed directly on a phone.
@@ -140,8 +140,8 @@ The [`Android CI and Release`](.github/workflows/android-build.yml) workflow use
 Develop pre-releases use tags such as `develop-2.0.0.42`. Production releases are created from explicit version tags:
 
 ```shell
-git tag -a v2.2.2 -m "Streamer Audio 2.2.2"
-git push origin v2.2.2
+git tag -a v2.2.3 -m "Streamer Audio 2.2.3"
+git push origin v2.2.3
 ```
 
 Configure these repository secrets under **Settings → Secrets and variables → Actions**:

@@ -1,6 +1,7 @@
 package com.player.streameraudio.data.repository
 
 import androidx.annotation.StringRes
+import androidx.media3.common.MediaItem
 import com.player.streameraudio.R
 import com.player.streameraudio.data.api.BackendApiService
 import com.player.streameraudio.data.network.NetworkMonitor
@@ -16,6 +17,11 @@ enum class SavedChannelStatus(@param:StringRes @get:StringRes val label: Int) {
 
     companion object {
         const val EXTRA_KEY = "savedChannelStatus"
+
+        fun from(item: MediaItem): SavedChannelStatus? {
+            val status = item.mediaMetadata.extras?.getString(EXTRA_KEY) ?: return null
+            return entries.firstOrNull { it.name == status }
+        }
     }
 }
 

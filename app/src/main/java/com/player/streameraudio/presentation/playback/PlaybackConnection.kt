@@ -10,8 +10,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaBrowser
+import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
+import com.player.streameraudio.data.repository.SavedChannelStatus
 import com.player.streameraudio.service.PlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,11 +41,31 @@ class PlaybackConnection @Inject constructor(
     val snapshot: StateFlow<PlaybackSnapshot> = _snapshot
     private var browser: MediaBrowser? = null
     private var connecting = false
+    private var requestedItem: MediaItem? = null
+    private var requestError: String? = null
+
+    private val browserListener = object : MediaBrowser.Listener {
+        @OptIn(UnstableApi::class)
+        override fun onError(controller: MediaController, sessionError: SessionError) {
+            val failedId = sessionError.extras.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)
+            val selectedId = (requestedItem ?: controller.currentMediaItem)?.mediaId
+            if (failedId != null && failedId != selectedId) return
+
+            requestError = sessionError.message
+            publish()
+        }
+    }
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = publish()
         override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
-        override fun onPlaybackStateChanged(playbackState: Int) = publish()
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY && browser?.currentMediaItem?.mediaId == requestedItem?.mediaId) {
+                requestedItem = null
+                requestError = null
+            }
+            publish()
+        }
         override fun onPlayerError(error: PlaybackException) {
             _snapshot.value = _snapshot.value.copy(
                 errorMessage = error.localizedMessage ?: "Playback failed",
@@ -54,7 +78,7 @@ class PlaybackConnection @Inject constructor(
         if (browser != null || connecting) return
         connecting = true
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaBrowser.Builder(context, token).buildAsync()
+        val future = MediaBrowser.Builder(context, token).setListener(browserListener).buildAsync()
         future.addListener({
             runCatching { future.get() }.onSuccess {
                 browser = it
@@ -109,7 +133,10 @@ class PlaybackConnection @Inject constructor(
         return result.value.orEmpty()
     }
 
-    fun play(item: MediaItem) {
+    fun play(item: MediaItem): Boolean {
+        if (SavedChannelStatus.from(item) == SavedChannelStatus.OFFLINE) return false
+        val active = browser?.takeIf { it.isConnected && it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) }
+            ?: return false
         val source = item.mediaMetadata
         val playbackItem = MediaItem.Builder()
             .setMediaId(item.mediaId)
@@ -124,6 +151,8 @@ class PlaybackConnection @Inject constructor(
                     .build()
             )
             .build()
+        requestedItem = playbackItem
+        requestError = null
         _snapshot.value = _snapshot.value.copy(
             mediaItem = playbackItem,
             isPlaying = false,
@@ -131,19 +160,23 @@ class PlaybackConnection @Inject constructor(
             errorMessage = null,
             isResolving = true
         )
-        browser?.apply { setMediaItem(playbackItem); prepare(); play() }
+        active.setMediaItem(playbackItem)
+        active.prepare()
+        active.play()
+        return true
     }
 
     fun togglePlayback() { browser?.let { if (it.isPlaying) it.pause() else it.play() } }
-    fun stop() { browser?.apply { stop(); clearMediaItems() }; publish() }
+    fun stop() {
+        requestedItem = null
+        requestError = null
+        browser?.apply { stop(); clearMediaItems() }
+        publish()
+    }
 
     fun retry() {
-        val active = browser ?: return
-        val current = active.currentMediaItem ?: return
-        _snapshot.value = _snapshot.value.copy(errorMessage = null, isResolving = true)
-        active.setMediaItem(MediaItem.Builder().setMediaId(current.mediaId).setMediaMetadata(current.mediaMetadata).build())
-        active.prepare()
-        active.play()
+        val item = requestedItem ?: browser?.currentMediaItem ?: return
+        play(item)
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -154,9 +187,10 @@ class PlaybackConnection @Inject constructor(
 
     private fun publish() {
         val active = browser
-        val currentItem = active?.currentMediaItem
+        val currentItem = active?.currentMediaItem ?: requestedItem
         val playbackState = active?.playbackState ?: Player.STATE_IDLE
-        val resolving = currentItem != null && when (playbackState) {
+        val error = requestError ?: active?.playerError?.localizedMessage
+        val resolving = error == null && currentItem != null && when (playbackState) {
             Player.STATE_READY, Player.STATE_ENDED -> false
             else -> _snapshot.value.isResolving
         }
@@ -165,7 +199,7 @@ class PlaybackConnection @Inject constructor(
             mediaItem = currentItem,
             isPlaying = active?.isPlaying == true,
             playbackState = playbackState,
-            errorMessage = active?.playerError?.localizedMessage,
+            errorMessage = error,
             isResolving = resolving
         )
     }
